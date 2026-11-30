@@ -417,6 +417,11 @@ function hsec_refusal(array $me, string $coll, ?array $old, ?array $new): ?strin
         if ($new === null && !empty($me['is_admin']) && ($src['c'] ?? '') === 'paydemands' && ($src['ev'] ?? '') === 'accrue') {
             return null;
         }
+        // Monthly expenses removed with all its vouchers by an ERP admin (hassan, 2026-11-30: "delete the module including
+        // all the vouchers as well"). Lease (Ijarah) months share the collection and are never deleted this way.
+        if ($new === null && !empty($me['is_admin']) && ($src['c'] ?? '') === 'recmon' && strpos((string) ($src['id'] ?? ''), 'rm-lease-') !== 0) {
+            return null;
+        }
         if ($new === null) {
             return 'A posted voucher cannot be deleted. Post a reversing voucher instead.';
         }
