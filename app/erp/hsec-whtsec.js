@@ -267,11 +267,10 @@
   });
 
   function init() {
-    if (typeof S === "undefined" || typeof Store === "undefined" || typeof MODS === "undefined" || !MODS.r_tax || typeof special !== "function") return false;
-    addField();
-    if (!MODS.r_tax.tabs.some(function (t) { return t[0] === "whtreg"; })) MODS.r_tax.tabs.push(["whtreg", "Withholding register"]);
-    if (typeof RP_TABS !== "undefined" && !RP_TABS.some(function (t) { return t[0] === "whtreg"; })) RP_TABS.push(["whtreg", "Withholding register"]);
-    TAB_HOME.whtreg = "rpt";
+    if (typeof S === "undefined" || typeof Store === "undefined" || typeof MODS === "undefined" || typeof special !== "function" || !(MODS.rpt || MODS.r_tax)) return false;
+    safe(addField, null);
+    [MODS.rpt, MODS.r_tax].forEach(function (m) { if (m && Array.isArray(m.tabs) && !m.tabs.some(function (t) { return t[0] === "whtreg"; })) m.tabs.push(["whtreg", "Withholding register"]); });
+    if (typeof TAB_HOME !== "undefined") TAB_HOME.whtreg = MODS.rpt ? "rpt" : "r_tax";
     var old = special;
     special = function (tab) { return tab === "whtreg" ? safe(view, '<div class="panel empty"><b>Could not build the register</b>Reload the page.</div>') : old.apply(this, arguments); };
     var save = Store.save;
@@ -285,5 +284,7 @@
     document.head.appendChild(st);
     return true;
   }
-  if (!safe(init, false)) { var k = 0, t = setInterval(function () { if (safe(init, false) || ++k > 100) clearInterval(t); }, 200); }
+  var inited = false, init0 = init;
+  init = function () { if (inited) return true; inited = !!init0(); return inited; };
+  if (!safe(init, false)) { var k = 0, t = setInterval(function () { if (safe(init, false) || ++k > 1200) clearInterval(t); }, 250); }
 })();
