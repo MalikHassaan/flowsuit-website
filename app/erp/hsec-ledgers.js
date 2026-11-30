@@ -139,15 +139,62 @@
     row(["Closing balance", "", "", "", r2(T.tot.d), r2(T.tot.c), r2(T.tot.run)]);
     return { aoa: A, merges: M };
   }
+  // borders, shading and bold need ExcelJS (SheetJS community writes no styles); SheetJS stays as the fallback
+  var EP = null;
+  function xjs() {
+    if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+    var load = function (src) { return new Promise(function (res, rej) { var sc = document.createElement("script"); sc.src = src; sc.onload = function () { window.ExcelJS ? res(window.ExcelJS) : rej(new Error("no ExcelJS")); }; sc.onerror = function () { sc.remove(); rej(new Error("load")); }; document.head.appendChild(sc); }); };
+    return EP || (EP = load("https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js").catch(function () { return load("https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"); }).catch(function (e) { EP = null; throw e; }));
+  }
+  function fileName() { return LAST.title.replace(/[^\w\- ]+/g, "").replace(/\s+/g, " ").trim() + ".xlsx"; }
+  async function styledXlsx(E, T) {
+    var wb = new E.Workbook(), ws = wb.addWorksheet("Ledger", { pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0, paperSize: 9 }, views: [{ showGridLines: false }] });
+    ws.columns = [{ width: 16 }, { width: 22 }, { width: 62 }, { width: 22 }, { width: 18 }, { width: 18 }, { width: 18 }];
+    var NAVY = "FF13304F", HEAD = "FFEEF1F5", FOOT = "FFF6F8FA", LINE = { style: "thin", color: { argb: "FFB8C2CE" } }, BOX = { top: LINE, left: LINE, bottom: LINE, right: LINE };
+    var NUM = "#,##0;(#,##0);\"–\"", r2 = function (v) { return Math.round(v * 100) / 100; };
+    var fill = function (c, argb) { c.fill = { type: "pattern", pattern: "solid", fgColor: { argb: argb } }; };
+    var add = function (vals) { return ws.addRow(vals); };
+    var r = add([T.title]); ws.mergeCells(r.number, 1, r.number, 7); r.font = { bold: true, size: 15, color: { argb: NAVY } }; r.height = 22;
+    r = add([(T.ent || "HSEC Group") + " · Generated on " + new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })]); ws.mergeCells(r.number, 1, r.number, 7); r.font = { italic: true, color: { argb: "FF556677" } };
+    add([]);
+    var band = function (text) { var b = add([text]); ws.mergeCells(b.number, 1, b.number, 7); var c = b.getCell(1); fill(c, NAVY); c.font = { bold: true, color: { argb: "FFFFFFFF" }, size: 12 }; b.height = 18; };
+    band(T.L.who + " information");
+    for (var i = 0; i < T.info.length; i += 2) {
+      var a = T.info[i], b2 = T.info[i + 1] || ["", ""], x = add([a[0], a[1] || "–", "", b2[0], b2[1] || "–"]);
+      ws.mergeCells(x.number, 2, x.number, 3); ws.mergeCells(x.number, 5, x.number, 7);
+      [1, 4].forEach(function (k) { var c = x.getCell(k); c.font = { color: { argb: "FF556677" }, bold: true }; fill(c, HEAD); });
+      [2, 5].forEach(function (k) { x.getCell(k).font = { bold: true }; });
+      for (var k = 1; k <= 7; k++) x.getCell(k).border = BOX;
+    }
+    var table = function (title, head, rows, foot, numCols) {
+      add([]); band(title);
+      var h = add(head); h.eachCell(function (c, n) { fill(c, HEAD); c.font = { bold: true }; c.border = BOX; c.alignment = { vertical: "middle", horizontal: numCols.indexOf(n) >= 0 ? "right" : "left", wrapText: true }; });
+      rows.forEach(function (v) { var w = add(v); for (var k = 1; k <= 7; k++) { var c = w.getCell(k); c.border = BOX; c.alignment = { vertical: "top", wrapText: k === 3 }; if (numCols.indexOf(k) >= 0) { c.numFmt = NUM; c.alignment = { vertical: "top", horizontal: "right" }; } } });
+      var f = add(foot); for (var k2 = 1; k2 <= 7; k2++) { var c2 = f.getCell(k2); c2.border = { top: { style: "medium", color: { argb: NAVY } }, left: LINE, bottom: { style: "double", color: { argb: NAVY } }, right: LINE }; c2.font = { bold: true }; fill(c2, FOOT); if (numCols.indexOf(k2) >= 0) { c2.numFmt = NUM; c2.alignment = { horizontal: "right" }; } }
+    };
+    table(T.L.items, ["Date", "Voucher", "Details", T.L.amt, T.L.set, T.L.on, "Balance"],
+      T.items.map(function (it) { return [fd(it.date), it.ref, it.desc, r2(it.amt), r2(it.set), it.rev ? "Reversed" : it.on.map(fd).join(", ") || "–", r2(it.amt - it.set)]; }),
+      ["Total", "", "", r2(T.tot.ti), r2(T.tot.ts), "", r2(T.tot.tb)], [4, 5, 7]);
+    table("Ledger", ["Date", "Type", "Description", "Ref", "Debit", "Credit", "Balance"],
+      T.led.map(function (e) { var d1 = T.dr ? e.up : e.dn, c1 = T.dr ? e.dn : e.up; return [fd(e.d), e.t, e.desc, e.ref, d1 ? r2(d1) : null, c1 ? r2(c1) : null, r2(e.bal)]; }),
+      ["Closing balance", "", "", "", r2(T.tot.d), r2(T.tot.c), r2(T.tot.run)], [5, 6, 7]);
+    var note = add([]); note = add([T.dr === false ? "A positive balance is owed by the company to the supplier." : "A positive balance is owed to the company."]); ws.mergeCells(note.number, 1, note.number, 7); note.font = { italic: true, color: { argb: "FF556677" } };
+    var buf = await wb.xlsx.writeBuffer();
+    var a2 = document.createElement("a"); a2.href = URL.createObjectURL(new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" })); a2.download = fileName();
+    document.body.appendChild(a2); a2.click(); setTimeout(function () { URL.revokeObjectURL(a2.href); a2.remove(); }, 1000);
+  }
   async function xlsLed(btn) {
     if (!LAST) return;
     var was = btn.textContent; btn.disabled = true; btn.textContent = "Making Excel…";
     try {
-      var X = await xlib(), D = ledAoa(LAST), ws = X.utils.aoa_to_sheet(D.aoa), wb = X.utils.book_new();
-      ws["!merges"] = D.merges; ws["!cols"] = [{ wch: 18 }, { wch: 22 }, { wch: 60 }, { wch: 22 }, { wch: 22 }, { wch: 20 }, { wch: 16 }];
-      Object.keys(ws).forEach(function (k) { if (k[0] !== "!" && ws[k].t === "n") ws[k].z = "#,##0;(#,##0);-"; });
-      X.utils.book_append_sheet(wb, ws, "Ledger");
-      X.writeFile(wb, LAST.title.replace(/[^\w\- ]+/g, "").replace(/\s+/g, " ").trim() + ".xlsx");
+      var E = null; try { E = await xjs(); } catch (e0) { E = null; }
+      if (E) await styledXlsx(E, LAST);
+      else {
+        var X = await xlib(), D = ledAoa(LAST), ws = X.utils.aoa_to_sheet(D.aoa), wb = X.utils.book_new();
+        ws["!merges"] = D.merges; ws["!cols"] = [{ wch: 18 }, { wch: 22 }, { wch: 60 }, { wch: 22 }, { wch: 22 }, { wch: 20 }, { wch: 16 }];
+        Object.keys(ws).forEach(function (k) { if (k[0] !== "!" && ws[k].t === "n") ws[k].z = "#,##0;(#,##0);-"; });
+        X.utils.book_append_sheet(wb, ws, "Ledger"); X.writeFile(wb, fileName());
+      }
     } catch (er) { safe(function () { toast((er && er.message) || "Could not make the Excel file."); }, null); }
     btn.disabled = false; btn.textContent = was;
   }
