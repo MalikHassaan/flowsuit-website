@@ -5,7 +5,7 @@
 // shown. (Same day: "how can we see employee advances as well": "Employee advances ledger", advances and imprest
 // 120403-04.) All reports lists them at the top. Excel and Print / PDF work as on every report.
 (function () {
-  /* global MODS, special, RP_FN, TAB_HOME, rpS, rpStatement, V, Store, esc, fmt, fdate, sheetOpen, rpTo */
+  /* global MODS, special, RP_FN, TAB_HOME, rpS, rpStatement, V, Store, esc, fmt, fdate, sheetOpen, rpTo, tbLib, toast */
   var TABS = { rpsupl: ["ap", "Supplier ledger"], rpcusl: ["ar", "Customer ledger"], rpempl: ["emp", "Employee advances ledger"] };
   var safe = function (f, d) { try { return f(); } catch (e) { return d; } };
 
@@ -57,6 +57,13 @@
   var hh = function (x) { return safe(function () { return esc(x); }, String(x == null ? "" : x)); };
   var mo = function (v) { return Math.abs(v) >= 0.5 ? safe(function () { return fmt(Math.round(v)); }, String(Math.round(v))) : "–"; };
   var fd = function (d) { return d ? safe(function () { return fdate(d); }, d) : ""; };
+  var ACODE = null;
+  function whtOf(j, kind) {
+    if (!j || !j.lines || kind === "emp") return 0;
+    if (!ACODE || ACODE.n !== (Store.data.accounts || []).length) { ACODE = { n: (Store.data.accounts || []).length, m: {} }; (Store.data.accounts || []).forEach(function (a) { ACODE.m[a.id] = String(a.code || ""); }); }
+    return j.lines.reduce(function (t, l) { var c = ACODE.m[l.account] || "";
+      return t + (kind === "ap" && /^220302/.test(c) ? (+l.credit || 0) - (+l.debit || 0) : kind === "ar" && /^120901/.test(c) ? (+l.debit || 0) - (+l.credit || 0) : 0); }, 0);
+  }
   function amcView(tab) {
     if (typeof rpStatement !== "function") return null;
     var kind = TABS[tab][0], L = LAB[kind], R = rpStatement(); if (!R || !R.party || !Array.isArray(R.rows)) return null;
@@ -70,7 +77,8 @@
       var c = r.c, j = J[r.jid] || {}, b = +c[4] || 0, s = +c[5] || 0, rev = isRev(j);
       var up = Math.max(b, 0) + Math.max(-s, 0), dn = Math.max(s, 0) + Math.max(-b, 0); run += up - dn;
       var vt = String(j.vtype || ""), t = rev ? "Reversal" : /payment|receipt/i.test(vt) ? (kind === "ar" ? "Receipt" : "Payment") : up ? (kind === "ap" ? "Bill" : kind === "ar" ? "Invoice" : "Advance") : (vt || "Adjustment");
-      led.push({ d: c[0], t: t, desc: c[2], ref: c[1], up: up, dn: dn, bal: run });
+      var tx = whtOf(j, kind); // tax withheld at payment / deducted by the customer is part of the settlement: say how much
+      led.push({ d: c[0], t: t, desc: c[2] + (tx && dn ? " (tax withheld " + mo(tx) + ", net paid " + mo(dn - tx) + ")" : ""), ref: c[1], up: up, dn: dn, bal: run });
       if (up && !rev) { items.push({ date: c[0], ref: c[1], desc: c[2], amt: up, set: 0, on: [], rev: false, jid: r.jid }); return; }
       if (dn && rev) { // a reversal clears the entry it reverses, else the oldest open one
         var m = String(j.narration || "").match(/^Reversal of (\S+?):/), tgt = items.filter(function (it) { return (j.reversalOf && it.jid === j.reversalOf) || (m && it.ref === m[1]); })[0];
@@ -97,7 +105,8 @@
       "<h4>Ledger</h4><table class=\"fs-amcr-t\"><thead><tr><th>Date</th><th>Type</th><th>Description</th><th>Ref</th><th class=\"num\">Debit</th><th class=\"num\">Credit</th><th class=\"num\">Balance</th></tr></thead><tbody>" + ledRows +
       "</tbody><tfoot><tr><td colspan=\"4\">Closing balance</td><td class=\"num\">" + mo(dr ? tu : tdn) + "</td><td class=\"num\">" + mo(dr ? tdn : tu) + "</td><td class=\"num\">" + mo(run) + "</td></tr></tfoot></table>" +
       "<p class=\"muted\" style=\"margin-top:8px\">" + hh(kind === "ap" ? "A positive balance is owed by the company to the supplier." : kind === "ar" ? "A positive balance is owed to the company by the customer." : "A positive balance is still to be recovered or accounted for.") + " Settlements are matched to the oldest open entry; a reversal clears the entry it reverses.</p>";
-    LAST = { title: TABS[tab][1] + " – " + party, ent: ent, html: html };
+    LAST = { title: TABS[tab][1] + " – " + party, ent: ent, html: html, info: info, items: items, led: led, L: L, dr: dr,
+      tot: { ti: ti, ts: ts, tb: tb, d: dr ? tu : tdn, c: dr ? tdn : tu, run: run } };
     return html;
   }
   var LAST = null;
@@ -106,6 +115,46 @@
     safe(function () { sheetOpen("<div class=\"sheetwrap\"><div class=\"sheet fs-amcr-sheet\"" + (LAST.ent ? " data-fsco=\"" + hh(LAST.ent) + "\"" : "") + "><div class=\"bar\"><button class=\"btn pri\" id=\"printSheet\">Print</button><button class=\"btn\" id=\"closeSheet\">Close</button></div><h2>" + hh(LAST.title) + "</h2><p class=\"muted\">" + hh(LAST.ent || "HSEC Group") + " · Generated on " + hh(new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })) + "</p><div class=\"fs-amcr\">" + LAST.html + "</div></div></div>"); }, null);
   }
   document.addEventListener("click", function (e) { var b = e.target && e.target.closest && e.target.closest("#fsLedPrint"); if (b) { e.preventDefault(); printLed(); } });
+  // Excel in the same layout as the screen (hassan, 2026-11-30: "while exporting in excel the template should be same
+  // as it is previewed"): title, information block, the bills table with totals and the ledger with its closing row.
+  var XP = null;
+  function xlib() {
+    if (typeof tbLib === "function") return tbLib();
+    return XP || (XP = new Promise(function (res, rej) { if (window.XLSX) return res(window.XLSX); var sc = document.createElement("script"); sc.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"; sc.onload = function () { res(window.XLSX); }; sc.onerror = function () { XP = null; rej(new Error("Could not load the Excel writer. Check the connection.")); }; document.head.appendChild(sc); }));
+  }
+  function ledAoa(T) {
+    var r2 = function (v) { return Math.round(v * 100) / 100; }, A = [], M = [];
+    var row = function (x) { A.push(x); return A.length - 1; };
+    M.push({ s: { r: row([T.title]), c: 0 }, e: { r: 0, c: 6 } });
+    row([(T.ent || "HSEC Group") + " · Generated on " + new Date().toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })]); M.push({ s: { r: 1, c: 0 }, e: { r: 1, c: 6 } });
+    row([]); row([T.L.who + " information"]);
+    for (var i = 0; i < T.info.length; i += 2) { var a = T.info[i], b = T.info[i + 1] || ["", ""]; row([a[0], a[1] || "–", "", b[0], b[1] || "–"]); }
+    row([]); row([T.L.items]);
+    row(["Date", "Voucher", "Details", T.L.amt, T.L.set, T.L.on, "Balance"]);
+    T.items.forEach(function (it) { row([fd(it.date), it.ref, it.desc, r2(it.amt), r2(it.set), it.rev ? "Reversed" : it.on.map(fd).join(", ") || "–", r2(it.amt - it.set)]); });
+    row(["Total", "", "", r2(T.tot.ti), r2(T.tot.ts), "", r2(T.tot.tb)]);
+    row([]); row(["Ledger"]);
+    row(["Date", "Type", "Description", "Ref", "Debit", "Credit", "Balance"]);
+    T.led.forEach(function (e) { var d1 = T.dr ? e.up : e.dn, c1 = T.dr ? e.dn : e.up; row([fd(e.d), e.t, e.desc, e.ref, d1 ? r2(d1) : "", c1 ? r2(c1) : "", r2(e.bal)]); });
+    row(["Closing balance", "", "", "", r2(T.tot.d), r2(T.tot.c), r2(T.tot.run)]);
+    return { aoa: A, merges: M };
+  }
+  async function xlsLed(btn) {
+    if (!LAST) return;
+    var was = btn.textContent; btn.disabled = true; btn.textContent = "Making Excel…";
+    try {
+      var X = await xlib(), D = ledAoa(LAST), ws = X.utils.aoa_to_sheet(D.aoa), wb = X.utils.book_new();
+      ws["!merges"] = D.merges; ws["!cols"] = [{ wch: 18 }, { wch: 22 }, { wch: 60 }, { wch: 22 }, { wch: 22 }, { wch: 20 }, { wch: 16 }];
+      Object.keys(ws).forEach(function (k) { if (k[0] !== "!" && ws[k].t === "n") ws[k].z = "#,##0;(#,##0);-"; });
+      X.utils.book_append_sheet(wb, ws, "Ledger");
+      X.writeFile(wb, LAST.title.replace(/[^\w\- ]+/g, "").replace(/\s+/g, " ").trim() + ".xlsx");
+    } catch (er) { safe(function () { toast((er && er.message) || "Could not make the Excel file."); }, null); }
+    btn.disabled = false; btn.textContent = was;
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest && e.target.closest("#rpCsv"); if (!b || !TABS[b.getAttribute("data-fsled") || ""] || !LAST) return;
+    e.preventDefault(); e.stopImmediatePropagation(); xlsLed(b);
+  }, true);
   function card() {
     return '<div class="card fs-ledcard" style="margin-bottom:12px"><h3>Ledgers</h3><ul style="margin:6px 0 0;padding-left:18px">'
       + '<li><a href="#rpt/rpsupl">Supplier ledger</a> <span class="pill">entries</span> <span class="muted">every posted bill, payment and adjustment per supplier, with running balance</span></li>'
@@ -134,6 +183,8 @@
       var h = String(old.call(this, "rpst"));
       var body = safe(function () { return amcView(tab); }, null), cut = h.search(/<h3[^>]*>Statement of account/);
       if (body && cut > 0) {
+        h = h.replace(/(<button[^>]*id="rpCsv"[^>]*)>Excel \(CSV\)</, '$1 data-fsled="' + tab + '">Excel<');
+        cut = h.search(/<h3[^>]*>Statement of account/);
         h = h.slice(0, cut) + "<div class=\"actions\" style=\"margin:6px 0\"><button type=\"button\" class=\"btn pri\" id=\"fsLedPrint\">Print ledger</button></div>"
           + "<h3 style=\"margin:4px 0 2px\">Statement of account</h3><div class=\"panel tw fs-amcr\">" + body + "</div>";
       }
