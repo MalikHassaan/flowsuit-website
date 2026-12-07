@@ -347,32 +347,74 @@
     sh.style.maxWidth = "none"; sh.style.width = Math.ceil(need) + "px"; sh.style.overflow = "visible"; sh.style.zoom = "";
     return function () { saved.reverse().forEach(function (x) { x[1].forEach(function (p) { x[0].style[p[0]] = p[1]; }); }); };
   }
+  // The chart is drawn in a small separate frame holding only the sheet (hassan, 2026-12-07: "still the same issue"):
+  // the PDF maker otherwise copies the WHOLE ERP page before drawing, which is what froze the browser on the live chart.
+  function bigFrame(sh) {
+    var undo = expand(sh), W = Math.ceil(sh.scrollWidth), H = Math.ceil(sh.scrollHeight), html = sh.outerHTML; undo();
+    var css = [].slice.call(document.querySelectorAll("style, link[rel=stylesheet]")).map(function (x) { return x.outerHTML; }).join("");
+    var fr = document.createElement("iframe"); fr.setAttribute("aria-hidden", "true"); fr.tabIndex = -1;
+    fr.style.cssText = "position:fixed;left:-20000px;top:0;width:" + (W + 40) + "px;height:" + (H + 40) + "px;border:0;visibility:hidden";
+    document.body.appendChild(fr);
+    var d = fr.contentDocument;
+    d.open();
+    d.write("<!doctype html><html><head><meta charset=\"utf-8\">" + css + "<style>html,body{margin:0!important;padding:0!important;background:#fff!important;overflow:visible!important}body::before{display:none!important}" +
+      "#printLayer{display:block!important;position:static!important}#printLayer .sheetwrap{position:static!important;background:none!important;padding:0!important;animation:none!important}" +
+      "#printLayer .sheet{margin:0!important;box-shadow:none!important;width:" + W + "px!important;max-width:none!important;zoom:1!important}#printLayer .sheet .bar{display:none!important}*{animation:none!important;transition:none!important}</style></head>" +
+      "<body class=\"printing\"><div id=\"printLayer\"><div class=\"sheetwrap\">" + html + "</div></div></body></html>");
+    d.close();
+    return { fr: fr, win: fr.contentWindow, doc: d, sheet: function () { return d.querySelector("#printLayer .sheet"); }, W: W, H: H, kill: function () { setTimeout(function () { fr.remove(); }, 1000); } };
+  }
+  function frameLib(F, src, name) {
+    return new Promise(function (res, rej) {
+      if (F.win[name]) return res(F.win[name]);
+      var sc = F.doc.createElement("script"); sc.src = src;
+      sc.onload = function () { F.win[name] ? res(F.win[name]) : rej(new Error("The PDF maker did not load.")); };
+      sc.onerror = function () { rej(new Error("Could not load the PDF maker. Check the connection, or use Print › Save as PDF.")); };
+      F.doc.head.appendChild(sc);
+    });
+  }
+  var settle = function (F) { return new Promise(function (r) { var t = function () { r(); }; try { (F.doc.fonts && F.doc.fonts.ready ? F.doc.fonts.ready : Promise.resolve()).then(function () { setTimeout(t, 150); }, t); } catch (e) { setTimeout(t, 300); } }); };
   function bigPdf(btn, sh, name) {
     var was = btn.textContent; btn.disabled = true; btn.textContent = "Making PDF…";
-    var undo = expand(sh), W = sh.scrollWidth, H = sh.scrollHeight;
-    var done = function () { undo(); btn.disabled = false; btn.textContent = was; };
-    // keep the picture within what a browser canvas can hold (a canvas past ~16,000 px a side or ~120 million pixels
-    // comes back blank or freezes the page: the cause of the hang)
+    var F = null, done = function () { if (F) F.kill(); btn.disabled = false; btn.textContent = was; };
+    try { F = bigFrame(sh); } catch (e0) { done(); alert0("Could not make the PDF: " + (e0.message || e0)); return; }
+    var W = F.W, H = F.H, h2c, JS;
+    // keep the picture within what a browser canvas can hold (~16,000 px a side, ~100 million pixels)
     var sc = Math.max(0.5, Math.min(2, 14000 / W, 14000 / H, Math.sqrt(100e6 / (W * H))));
-    h2p().then(function (lib) {
-      // the PDF maker lays the copy out at its page's inner width: give it a page exactly the chart's size in px
-      return lib().set({ margin: 0, jsPDF: { unit: "px", format: [W, H], orientation: W > H ? "landscape" : "portrait", hotfixes: ["px_scaling"] },
-        html2canvas: { scale: sc, useCORS: true, scrollX: 0, scrollY: 0, backgroundColor: "#ffffff",
-        ignoreElements: function (el) { return !!(el.classList && (el.classList.contains("bar") || el.classList.contains("fs-rt-foot"))); } } })
-        .from(sh).toCanvas().get("canvas").then(function (cv) {
-          var M = 8, pw = 420, ph = 297, k = Math.min((pw - 2 * M) / W, (ph - 2 * M) / H), MINK = 0.1; // mm per px; below 0.1 the text is too small to read
-          if (k < MINK) { k = MINK; pw = Math.max(420, W * k + 2 * M); ph = Math.max(297, H * k + 2 * M); }
-          var iw = W * k, ih = H * k;
-          return lib().set({ jsPDF: { unit: "mm", format: [pw, ph], orientation: "landscape" } }).from("<div></div>").toPdf().get("pdf").then(function (pdf) {
-            var PW = pdf.internal.pageSize.getWidth(), PH = pdf.internal.pageSize.getHeight();
-            pdf.addImage(cv.toDataURL("image/jpeg", 0.92), "JPEG", (PW - iw) / 2, Math.max(M, (PH - ih) / 2 - 4), iw, ih);
-            pdf.setFontSize(8); pdf.setTextColor(110);
-            pdf.text("System-generated report  |  Confidential - for management use only", M, PH - 4);
-            pdf.save(name);
-          });
-        });
-    }).then(done, function (e) { done(); alert0((e && e.message) || "Could not make the PDF."); });
+    settle(F).then(function () { return frameLib(F, "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js", "html2canvas"); })
+      .then(function (x) { h2c = x; return frameLib(F, "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js", "jspdf"); })
+      .then(function (x) { JS = x.jsPDF;
+        return h2c(F.sheet(), { scale: sc, useCORS: true, backgroundColor: "#ffffff", logging: false, windowWidth: W + 40, windowHeight: H + 40,
+          ignoreElements: function (el) { return !!(el.classList && (el.classList.contains("bar") || el.classList.contains("fs-rt-foot"))); } });
+      }).then(function (cv) {
+        var M = 8, pw = 420, ph = 297, k = Math.min((pw - 2 * M) / W, (ph - 2 * M) / H), MINK = 0.1; // mm per px; below 0.1 the text is too small to read
+        if (k < MINK) { k = MINK; pw = Math.max(420, W * k + 2 * M); ph = Math.max(297, H * k + 2 * M); }
+        var iw = W * k, ih = H * k, pdf = new JS({ orientation: "landscape", unit: "mm", format: [pw, ph] });
+        var PW = pdf.internal.pageSize.getWidth(), PH = pdf.internal.pageSize.getHeight();
+        pdf.addImage(cv.toDataURL("image/jpeg", 0.92), "JPEG", (PW - iw) / 2, Math.max(M, (PH - ih) / 2 - 4), iw, ih);
+        pdf.setFontSize(8); pdf.setTextColor(110);
+        pdf.text("System-generated report  |  Confidential - for management use only", M, PH - 4);
+        var a = document.createElement("a"); a.href = URL.createObjectURL(pdf.output("blob")); a.download = name;
+        document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+      }).then(done, function (e) { done(); alert0((e && e.message) || "Could not make the PDF."); });
   }
+  // Print: the chart alone, in the frame, on one A3 landscape page scaled to fit
+  function bigPrint(sh) {
+    var F = bigFrame(sh), z = Math.min(1, 1527 / F.W, 1062 / F.H); // A3 landscape less 8 mm margins, in CSS px
+    var st = F.doc.createElement("style");
+    st.textContent = "@page{size:A3 landscape;margin:8mm}@media print{#printLayer .sheet{zoom:" + z + "!important}.fs-rt-foot{display:none!important}}";
+    F.doc.head.appendChild(st);
+    settle(F).then(function () {
+      var gone = false, end = function () { if (!gone) { gone = true; F.kill(); } };
+      F.win.addEventListener("afterprint", end); setTimeout(end, 120000);
+      F.win.focus(); F.win.print();
+    });
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest && e.target.closest("#printSheet"); if (!b) return;
+    var sh = b.closest(".sheet"); if (!sh || !bigOf(sh)) return;
+    e.preventDefault(); e.stopImmediatePropagation(); try { bigPrint(sh); } catch (er) { alert0("Could not print: " + (er.message || er)); }
+  }, true);
   // Print: the same chart on one A3 landscape page (the printer's "fit" does the rest on a larger sheet)
   var bigUndo = null;
   window.addEventListener("beforeprint", function () {
