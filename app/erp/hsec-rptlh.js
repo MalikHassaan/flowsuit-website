@@ -316,8 +316,84 @@
     if (!el || !el.offsetHeight) return Promise.resolve(null);
     return lib().set({ jsPDF: { unit: "mm", format: "a4", orientation: "landscape" }, html2canvas: { scale: 2, useCORS: true, backgroundColor: "#ffffff" } }).from(el).toCanvas().get("canvas");
   }
+  // ---- Wide charts (hassan, 2026-12-07: "organogram is not downloading, when I click Download PDF the system got stuck;
+  // print it on landscape and adjust it on a single page but on a larger page"): a sheet whose content is wider than the
+  // page (the organisation chart) is laid out at its full width and put on ONE A3 landscape page, scaled to fit, both
+  // for Download PDF and for Print. A chart too big for A3 gets a larger page of the same shape. ----
+  var BIG_T = /organi[sz]ation chart|organogram|org chart/i;
+  function bigOf(sh) {
+    if (!sh) return false;
+    if (BIG_T.test(txt(sh.querySelector(".fs-rt-title")) + " " + txt(sh.querySelector("h2, h1")))) return true;
+    var W = sh.clientWidth + 60;
+    return [].slice.call(sh.querySelectorAll("*")).some(function (el) { return el.tagName !== "TABLE" && !el.closest("table") && el.scrollWidth > W && el.clientWidth < el.scrollWidth - 4; });
+  }
+  // lay the chart out at full size: scrolling boxes open up, pan / zoom transforms are taken off; returns the undo
+  function expand(sh) {
+    var saved = [], keep = function (el, props) { saved.push([el, props.map(function (k) { return [k, el.style[k]]; })]); };
+    keep(sh, ["width", "maxWidth", "overflow", "zoom"]);
+    [].slice.call(sh.querySelectorAll("*")).forEach(function (el) {
+      if (el.closest("table") || el.closest(".bar")) return;
+      var cs = getComputedStyle(el), open = cs.overflowX !== "visible" && el.scrollWidth > el.clientWidth + 4, tr = cs.transform && cs.transform !== "none";
+      var big = (cs.maxHeight !== "none" || cs.overflowY !== "visible") && el.scrollHeight > el.clientHeight + 4;
+      if (!open && !tr && !big) return;
+      keep(el, ["overflow", "width", "maxWidth", "height", "maxHeight", "transform"]);
+      if (open || big) { el.style.overflow = "visible"; el.style.maxWidth = "none"; el.style.maxHeight = "none"; el.style.height = "auto"; }
+      if (open) el.style.width = el.scrollWidth + "px";
+      if (tr) el.style.transform = "none";
+    });
+    var need = sh.clientWidth;
+    [].slice.call(sh.children).forEach(function (c) { need = Math.max(need, c.scrollWidth + 40); });
+    [].slice.call(sh.querySelectorAll("*")).forEach(function (el) { if (!el.closest("table")) need = Math.max(need, el.getBoundingClientRect().right - sh.getBoundingClientRect().left + 40); });
+    sh.style.maxWidth = "none"; sh.style.width = Math.ceil(need) + "px"; sh.style.overflow = "visible"; sh.style.zoom = "";
+    return function () { saved.reverse().forEach(function (x) { x[1].forEach(function (p) { x[0].style[p[0]] = p[1]; }); }); };
+  }
+  function bigPdf(btn, sh, name) {
+    var was = btn.textContent; btn.disabled = true; btn.textContent = "Making PDF…";
+    var undo = expand(sh), W = sh.scrollWidth, H = sh.scrollHeight;
+    var done = function () { undo(); btn.disabled = false; btn.textContent = was; };
+    // keep the picture within what a browser canvas can hold (a canvas past ~16,000 px a side or ~120 million pixels
+    // comes back blank or freezes the page: the cause of the hang)
+    var sc = Math.max(0.5, Math.min(2, 14000 / W, 14000 / H, Math.sqrt(100e6 / (W * H))));
+    h2p().then(function (lib) {
+      // the PDF maker lays the copy out at its page's inner width: give it a page exactly the chart's size in px
+      return lib().set({ margin: 0, jsPDF: { unit: "px", format: [W, H], orientation: W > H ? "landscape" : "portrait", hotfixes: ["px_scaling"] },
+        html2canvas: { scale: sc, useCORS: true, scrollX: 0, scrollY: 0, backgroundColor: "#ffffff",
+        ignoreElements: function (el) { return !!(el.classList && (el.classList.contains("bar") || el.classList.contains("fs-rt-foot"))); } } })
+        .from(sh).toCanvas().get("canvas").then(function (cv) {
+          var M = 8, pw = 420, ph = 297, k = Math.min((pw - 2 * M) / W, (ph - 2 * M) / H), MINK = 0.1; // mm per px; below 0.1 the text is too small to read
+          if (k < MINK) { k = MINK; pw = Math.max(420, W * k + 2 * M); ph = Math.max(297, H * k + 2 * M); }
+          var iw = W * k, ih = H * k;
+          return lib().set({ jsPDF: { unit: "mm", format: [pw, ph], orientation: "landscape" } }).from("<div></div>").toPdf().get("pdf").then(function (pdf) {
+            var PW = pdf.internal.pageSize.getWidth(), PH = pdf.internal.pageSize.getHeight();
+            pdf.addImage(cv.toDataURL("image/jpeg", 0.92), "JPEG", (PW - iw) / 2, Math.max(M, (PH - ih) / 2 - 4), iw, ih);
+            pdf.setFontSize(8); pdf.setTextColor(110);
+            pdf.text("System-generated report  |  Confidential - for management use only", M, PH - 4);
+            pdf.save(name);
+          });
+        });
+    }).then(done, function (e) { done(); alert0((e && e.message) || "Could not make the PDF."); });
+  }
+  // Print: the same chart on one A3 landscape page (the printer's "fit" does the rest on a larger sheet)
+  var bigUndo = null;
+  window.addEventListener("beforeprint", function () {
+    var sh = document.querySelector("#printLayer .sheet"); if (!sh || !bigOf(sh)) return;
+    bigUndo = expand(sh);
+    var W = sh.scrollWidth, H = sh.scrollHeight, z = Math.min(1, 1527 / W, 1062 / H); // A3 landscape less 8 mm margins, in CSS px
+    sh.style.zoom = String(z);
+    var st = document.createElement("style"); st.id = "fsBigPage";
+    st.textContent = "@media print{@page{size:A3 landscape;margin:8mm}.sheet .fs-rt-foot{display:none!important}}";
+    document.head.appendChild(st);
+  });
+  window.addEventListener("afterprint", function () {
+    var st = document.getElementById("fsBigPage"); if (st) st.remove();
+    if (bigUndo) { bigUndo(); bigUndo = null; }
+  });
   function savePdf(btn) {
     var sh = btn.closest(".sheet"); if (!sh) return;
+    if (bigOf(sh)) {
+      var t0 = txt(sh.querySelector(".fs-rt-title")) || txt(sh.querySelector("h2, h1")) || "Chart";
+      return bigPdf(btn, sh, (t0.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "Chart") + "_" + new Date().toISOString().slice(0, 10) + ".pdf");
+    }
     var m = sh.classList.contains("fs-rt") ? "tpl" : sh.classList.contains("fs-rlh-plain") || sh.classList.contains("fs-rlh-none") ? "plain" : sh.classList.contains("fs-rlh-space") ? "space" : "lh";
     var title = txt(sh.querySelector(".fs-rt-title")) || txt(sh.querySelector("h2, h1")) || "Report", name = (title.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "") || "Report") + "_" + new Date().toISOString().slice(0, 10) + ".pdf";
     var was = btn.textContent; btn.disabled = true; btn.textContent = "Making PDF…";
