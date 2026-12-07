@@ -486,6 +486,7 @@ const HSEC_ADDONS = [
     'hsec-bankob.js',
     'hsec-bankreg.js',
     'hsec-ledgers.js',
+    'hsec-orgcheck.js',
     'hsec-whtsec.js',
     'hsec-norec.js',
     'hsec-hraauto.js',
