@@ -377,16 +377,26 @@
   function bigPdf(btn, sh, name) {
     var was = btn.textContent; btn.disabled = true; btn.textContent = "Making PDF…";
     var F = null, done = function () { if (F) F.kill(); btn.disabled = false; btn.textContent = was; };
-    try { F = bigFrame(sh); } catch (e0) { done(); alert0("Could not make the PDF: " + (e0.message || e0)); return; }
+    try { F = bigFrame(sh); } catch (e0) { done(); alert0("Could not make the PDF: " + (e0.message || e0) + ". Use Print and choose Save as PDF."); return; }
     var W = F.W, H = F.H, h2c, JS;
     // keep the picture within what a browser canvas can hold (~16,000 px a side, ~100 million pixels)
     var sc = Math.max(0.5, Math.min(2, 14000 / W, 14000 / H, Math.sqrt(100e6 / (W * H))));
+    // each step names itself on the button, so a stuck step can be reported (hassan, 2026-12-07: "download pdf button
+    // is not working"); any failure, or no PDF after 45 seconds, opens the print window instead (Save as PDF there)
+    var step = function (t) { btn.textContent = t; }, over = false;
+    var guard = setTimeout(function () { if (over) return; over = true; fail(new Error("timed out at \u201c" + btn.textContent + "\u201d")); }, 45000);
+    var fail = function (e) { clearTimeout(guard); var at = btn.textContent; done(); try { console.warn("[FS chart PDF]", at, e); } catch (x) {}
+      alert0("The PDF could not be made here (" + ((e && e.message) || e) + "). The print window opens instead: choose Save as PDF as the printer.");
+      try { bigPrint(sh); } catch (e2) { alert0("Could not open the print window: " + (e2.message || e2)); } };
+    step("Loading PDF tool…");
     settle(F).then(function () { return frameLib(F, "https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js", "html2canvas"); })
       .then(function (x) { h2c = x; return frameLib(F, "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js", "jspdf"); })
-      .then(function (x) { JS = x.jsPDF;
+      .then(function (x) { JS = x.jsPDF; step("Drawing chart…"); if (!F.sheet()) throw new Error("the chart did not copy");
         return h2c(F.sheet(), { scale: sc, useCORS: true, backgroundColor: "#ffffff", logging: false, windowWidth: W + 40, windowHeight: H + 40,
           ignoreElements: function (el) { return !!(el.classList && (el.classList.contains("bar") || el.classList.contains("fs-rt-foot"))); } });
       }).then(function (cv) {
+        if (over) return; step("Saving PDF…");
+        if (!cv || !cv.width) throw new Error("the chart drew empty");
         var M = 8, pw = 420, ph = 297, k = Math.min((pw - 2 * M) / W, (ph - 2 * M) / H), MINK = 0.1; // mm per px; below 0.1 the text is too small to read
         if (k < MINK) { k = MINK; pw = Math.max(420, W * k + 2 * M); ph = Math.max(297, H * k + 2 * M); }
         var iw = W * k, ih = H * k, pdf = new JS({ orientation: "landscape", unit: "mm", format: [pw, ph] });
@@ -396,7 +406,8 @@
         pdf.text("System-generated report  |  Confidential - for management use only", M, PH - 4);
         var a = document.createElement("a"); a.href = URL.createObjectURL(pdf.output("blob")); a.download = name;
         document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
-      }).then(done, function (e) { done(); alert0((e && e.message) || "Could not make the PDF."); });
+        over = true; clearTimeout(guard); done(); alert0("PDF downloaded: " + name);
+      }).catch(function (e) { if (!over) { over = true; fail(e); } });
   }
   // Print: the chart alone, in the frame, on one A3 landscape page scaled to fit
   function bigPrint(sh) {
