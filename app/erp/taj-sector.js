@@ -54,19 +54,20 @@
     var zero = function () { return { n: 0, sale: 0, inv: 0, rec: 0, bal: 0, pc: 0, pn: 0, cc: 0, cn: 0, noSale: 0 }; };
     var add = function (t, r) { Object.keys(t).forEach(function (f) { t[f] += r[f]; }); };
     var cells = function (lab, cat, r) { return [lab, cat, r.n, r.sale, r.inv, r.rec, r.bal, r.sale ? r.rec / r.sale : "", r.pc, r.pn, r.cc, r.cn]; };
-    var rows = [], grand = zero();
+    var rows = [], grand = zero(), coll = [];
     [["PLOT", "Total plot", plotKeys], ["FILE", "Total file", fileKeys]].forEach(function (g) {
       var t = zero();
       g[2].forEach(function (k) {
         var r = by[k] || zero(), s = by[k] ? name[k] : fixed[k];
         add(t, r);
+        if (r.pc + r.pn || r.cc + r.cn) coll.push({ s: by[k] ? name[k] : fixed[k], last: r.pc + r.pn, cur: r.cc + r.cn });
         rows.push({ cells: cells(s, g[0], r), kind: "row", f: by[k] ? { sector: name[k] } : null });
       });
       add(grand, t);
       rows.push({ cells: cells(g[1], "", t), kind: "sub" });
     });
     rows.push({ cells: cells("Grand total", "", grand), kind: "total" });
-    return { table: { cols: cols, rows: rows }, grand: grand, cur: cur, prev: prev, label: label };
+    return { table: { cols: cols, rows: rows }, grand: grand, cur: cur, prev: prev, label: label, coll: coll, short: short };
   }
 
   function kpis(X, h) {
@@ -99,7 +100,19 @@
       while (!room() && f > 6) { f -= 0.5; t.style.fontSize = f + "pt"; }
     }
   }
-  new MutationObserver(function () { setTimeout(fit, 300); }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+  // This script runs in <head>, where document.body does not exist yet: watch the body once it does.
+  function watch() { try { new MutationObserver(function () { setTimeout(fit, 300); }).observe(document.body, { attributes: true, attributeFilter: ["class"] }); } catch (e) { /* no slide fit */ } }
+  if (document.body) watch(); else document.addEventListener("DOMContentLoaded", watch);
+
+  // The All reports card has a canvas "c-secw": collection by sector, last month against this month (cash + non-cash).
+  function chart(X, h) {
+    fit();
+    if (!X || !document.getElementById("c-secw")) return;
+    var l = X.coll.slice().sort(function (a, b) { return (b.last + b.cur) - (a.last + a.cur); }).slice(0, 12);
+    h.bars("c-secw", { labels: l.map(function (x) { return x.s; }), keys: [], legend: true, horizontal: true,
+      sets: [{ label: X.short(X.prev), data: l.map(function (x) { return x.last; }), color: h.css("--c-inv") },
+        { label: X.short(X.cur), data: l.map(function (x) { return x.cur; }), color: h.css("--c-rec") }] });
+  }
   var fitT; window.addEventListener("resize", function () { clearTimeout(fitT); fitT = setTimeout(fit, 150); });
 
   var css = document.createElement("style");
@@ -114,5 +127,5 @@
     localStorage.setItem("taj-secw-ticked", "1");
   } catch (e) { /* storage blocked: nothing to fix */ }
 
-  window.FS_SEC = { build: build, kpis: kpis, html: html, fit: function () { setTimeout(fit, 0); } };
+  window.FS_SEC = { build: build, kpis: kpis, html: html, chart: function (X, h) { setTimeout(function () { try { chart(X, h); } catch (e) { /* tile without chart */ } }, 0); } };
 })();

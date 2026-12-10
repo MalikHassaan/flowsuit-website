@@ -363,8 +363,9 @@ function taj_sector_hooks(string $html): string
         '    pace: { charts: { "c-pace": [0, 0, 1, .55] }, tables: [[0, .6, 1, .4]] },' => "    secwise: { charts: {}, tables: [[0, 0, 1, 1]] },\n$0",
         '      case "pace": {' => "      case \"secwise\": return $s ? FS_SEC.kpis(r.fssec, { money: money, nf: nf0 }) : [];\n$0",
         "      case \"pace\":\n        if (!r.pace)"
-            => "      case \"secwise\": html = $s ? FS_SEC.html(r.fssec, { kp: kp, card: card, table: table, nf: nf0 }) : \"\"; break;\n$0",
-        '    if (tab === "pace" && r.pace) {' => "    if (tab === \"secwise\" && $s) FS_SEC.fit();\n$0",
+            => "      case \"secwise\": html = $s ? FS_SEC.html(r.fssec, { kp: kp, card: card, table: table, nf: nf0 }) : '<p class=\"callout\">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>'; break;\n$0",
+        '    if (tab === "pace" && r.pace) {' => "    if (tab === \"secwise\" && $s) FS_SEC.chart(r.fssec, { bars: bars, css: css });\n$0",
+        'heads: "c-heads", exceptions: "c-exc" };' => 'heads: "c-heads", secwise: "c-secw", exceptions: "c-exc" };',
         '      case "pace": if (r.pace) T("By bank", r.pace.table); p.noDate = true; break;'
             => "      case \"secwise\": if (r.fssec) T(\"Sector-wise breakdown\", r.fssec.table); break;\n$0",
     ];
