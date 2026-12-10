@@ -154,6 +154,7 @@ function taj_inject(array $me): string
         . '<script>' . file_get_contents(__DIR__ . '/taj-hide.js') . '</script>'
         . '<script>' . file_get_contents(__DIR__ . '/taj-applied.js') . '</script>'
         . '<script>' . file_get_contents(__DIR__ . '/taj-year.js') . '</script>'
+        . '<script>' . file_get_contents(__DIR__ . '/taj-sector.js') . '</script>'
         . chat_inject($me, 'taj')
         // Sign-out and user management happen in the ERP itself.
         . '<style>#lock,[data-tab="users"],.mod:has([data-mod="admin"]){display:none!important}'
@@ -347,10 +348,41 @@ function taj_cash_hooks(string $html): string
     return str_replace('"Cash + non-cash receipts by sector, "', '"Cash receipts by sector, "', strtr($html, $pairs));
 }
 
+// Sector-wise Breakdown (taj-sector.js; hassan, 2026-12-10): every sector with plot / file subtotals, and last month's
+// and this month's cash and non-cash collection. Runs after taj_year_hooks; every anchor must be found once, or nothing changes.
+function taj_sector_hooks(string $html): string
+{
+    $s = 'window.FS_SEC';
+    $pairs = [
+        '      pace: model.bank ? collectionPace(model.bank, cut) : null'
+            => "$0,\n      fssec: $s ? FS_SEC.build(m, model.heads ? filt(model.heads, F, []) : null, cut, CFG.cashBanks, CFG.nonCashHeads) : null",
+        '    ["pace", "Collection Pace", "Collection control",'
+            => "    [\"secwise\", \"Sector-wise Breakdown\", \"Overview\", \"Sector-wise breakdown\", \"Every sector, plots then files: orders, sale, received, balance, and last month's and this month's cash and non-cash collection.\", \"TAJ Residencia - Sector-wise breakdown as at\"],\n$0",
+        '"Overview", ["summary", "till",' => '"Overview", ["summary", "secwise", "till",',
+        'var PDF_ORDER = FS_KEEP(["summary", ' => 'var PDF_ORDER = FS_KEEP(["summary", "secwise", ',
+        '    pace: { charts: { "c-pace": [0, 0, 1, .55] }, tables: [[0, .6, 1, .4]] },' => "    secwise: { charts: {}, tables: [[0, 0, 1, 1]] },\n$0",
+        '      case "pace": {' => "      case \"secwise\": return $s ? FS_SEC.kpis(r.fssec, { money: money, nf: nf0 }) : [];\n$0",
+        "      case \"pace\":\n        if (!r.pace)"
+            => "      case \"secwise\": html = $s ? FS_SEC.html(r.fssec, { kp: kp, card: card, table: table, nf: nf0 }) : \"\"; break;\n$0",
+        '    if (tab === "pace" && r.pace) {' => "    if (tab === \"secwise\" && $s) FS_SEC.fit();\n$0",
+        '      case "pace": if (r.pace) T("By bank", r.pace.table); p.noDate = true; break;'
+            => "      case \"secwise\": if (r.fssec) T(\"Sector-wise breakdown\", r.fssec.table); break;\n$0",
+    ];
+    foreach ($pairs as $find => $with) {
+        if (substr_count($html, $find) !== 1) {
+            return $html;
+        }
+    }
+    foreach ($pairs as $find => $with) {
+        $html = str_replace($find, str_replace('$0', $find, $with), $html);
+    }
+    return $html;
+}
+
 // The dashboard was written for claude.ai sharing; inside the ERP, access comes from Users and access.
 function taj_wording(string $html): string
 {
-    $html = taj_scope_hooks(taj_cash_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html)))));
+    $html = taj_scope_hooks(taj_cash_hooks(taj_sector_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html))))));
     return strtr($html, [
         'ask the report owner to raise your access in the Share menu.' => 'ask an ERP admin for View and upload access.',
         '>claude.ai account</th>' => '>ERP account</th>',
