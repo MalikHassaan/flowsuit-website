@@ -1,0 +1,104 @@
+// TAJ dashboard, Sector-wise Breakdown (hassan, 2026-12-10: "need this report where on maps plot segregates in sectors and
+// states that in previous month how much collection came in to these sector and in current month how much").
+// One row per sector, plot sectors first and file sectors after, each with its subtotal, then the grand total:
+// orders, sale, invoiced, received, balance, received % of sale, and cash / non-cash collection for the month before the
+// report month and for the report month. Cash and non-cash use the same bank and head lists as the Collections page.
+// taj_sector_hooks() in taj-store.php wires it in; nothing changes unless every anchor is found once.
+(function () {
+  var BLANK = "(Blank)";
+  // The user's own report layout: these sectors are files, everything else is a plot. Order as in that report.
+  var PLOTS = ["Gardenia", "Marigold", "Daffodils", "Jasmine", "Lily", "Rose", "Iris", "Tulip", "Orchid", "Daisy", "Geranium", "Zinnia", "Taj Villas"];
+  var FILES = ["Phase -1", "Phase -2", "Cosmos", "Cosmos-II", "Commercial Hub", "Blue Bell", "Lotus", "Lotus (Executive)", "Lavender", "Sun Flower"];
+  var MN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  var key = function (s) { return String(s || "").toLowerCase().replace(/[\s().-]+/g, ""); };
+  var FKEY = {}; FILES.forEach(function (s) { FKEY[key(s)] = 1; });
+  // Amounts are whole rupees (type "count" = 1,234,567), as in the user's own sheet, not millions.
+  var label = function (k) { return MN[k % 12] + " " + Math.floor(k / 12); };
+
+  // m: orders after the page filters; heads: receipt heads after the page filters ({head, sector, month, amount});
+  // cut: figures as at; cash / nc: the cash bank and non-cash head lists of the dashboard's business rules.
+  function build(m, heads, cut, cash, nc) {
+    m = m || [];
+    var cur = cut.getFullYear() * 12 + cut.getMonth(), prev = cur - 1, by = {}, name = {};
+    var row = function (s) {
+      var k = key(s) || key(BLANK);
+      if (!by[k]) { by[k] = { n: 0, sale: 0, inv: 0, rec: 0, bal: 0, pc: 0, pn: 0, cc: 0, cn: 0, noSale: 0 }; name[k] = s || BLANK; }
+      return by[k];
+    };
+    m.forEach(function (o) {
+      var r = row(o.sector);
+      // An order only in the Paid Percentage file has no sale value; its invoiced amount stands in, as in the user's report.
+      var sale = o.inN ? +o.sales || 0 : +o.invoiced || 0;
+      if (!o.inN) r.noSale++;
+      r.n++; r.sale += sale; r.inv += +o.invoiced || 0; r.rec += +o.received || 0; r.bal += +o.balance || 0;
+    });
+    (heads || []).forEach(function (h) {
+      if (h.month !== cur && h.month !== prev) return;
+      var isC = cash.indexOf(h.head) >= 0, isN = nc.indexOf(h.head) >= 0;
+      if (!isC && !isN) return;
+      var r = row(h.sector), a = +h.amount || 0;
+      if (h.month === prev) { if (isC) r.pc += a; else r.pn += a; } else { if (isC) r.cc += a; else r.cn += a; }
+    });
+    var fixed = {}; PLOTS.concat(FILES).forEach(function (s) { fixed[key(s)] = s; });
+    var extra = Object.keys(by).filter(function (k) { return !fixed[k]; }).sort(function (a, b) { return name[a] === BLANK ? 1 : name[b] === BLANK ? -1 : name[a] < name[b] ? -1 : 1; });
+    var plotKeys = PLOTS.map(key).concat(extra.filter(function (k) { return !FKEY[k]; }));
+    var fileKeys = FILES.map(key);
+    var short = function (k) { return MN[k % 12].slice(0, 3) + " " + Math.floor(k / 12); };
+    var lm = "Last month (" + short(prev) + ")", cm = "Current month (" + short(cur) + ")";
+    var cols = [{ label: "Sector", type: "text" }, { label: "Category", type: "text" }, { label: "No. of orders", type: "count" },
+      { label: "Sale (incl. surcharges)", type: "count" }, { label: "Invoiced", type: "count" }, { label: "Received", type: "count" },
+      { label: "Balance", type: "count" }, { label: "Received % of sale", type: "pct" },
+      { label: lm + " Cash", type: "count", group: lm }, { label: lm + " Non-cash", type: "count", group: lm },
+      { label: cm + " Cash", type: "count", group: cm }, { label: cm + " Non-cash", type: "count", group: cm }];
+    var zero = function () { return { n: 0, sale: 0, inv: 0, rec: 0, bal: 0, pc: 0, pn: 0, cc: 0, cn: 0, noSale: 0 }; };
+    var add = function (t, r) { Object.keys(t).forEach(function (f) { t[f] += r[f]; }); };
+    var cells = function (lab, cat, r) { return [lab, cat, r.n, r.sale, r.inv, r.rec, r.bal, r.sale ? r.rec / r.sale : "", r.pc, r.pn, r.cc, r.cn]; };
+    var rows = [], grand = zero();
+    [["PLOT", "Total plot", plotKeys], ["FILE", "Total file", fileKeys]].forEach(function (g) {
+      var t = zero();
+      g[2].forEach(function (k) {
+        var r = by[k] || zero(), s = by[k] ? name[k] : fixed[k];
+        add(t, r);
+        rows.push({ cells: cells(s, g[0], r), kind: "row", f: by[k] ? { sector: name[k] } : null });
+      });
+      add(grand, t);
+      rows.push({ cells: cells(g[1], "", t), kind: "sub" });
+    });
+    rows.push({ cells: cells("Grand total", "", grand), kind: "total" });
+    return { table: { cols: cols, rows: rows }, grand: grand, cur: cur, prev: prev, label: label };
+  }
+
+  function kpis(X, h) {
+    if (!X) return [];
+    var g = X.grand;
+    return [{ l: "Balance, all sectors", v: h.money(g.bal), s: h.nf.format(g.n) + " orders", hero: true },
+      { l: "Received % of sale", v: g.sale ? (g.rec / g.sale * 100).toFixed(1) + "%" : "-", s: h.money(g.rec) + " received" },
+      { l: label(X.prev) + " collection", v: h.money(g.pc + g.pn), s: h.money(g.pc) + " cash, " + h.money(g.pn) + " non-cash" },
+      { l: label(X.cur) + " collection", v: h.money(g.cc + g.cn), s: h.money(g.cc) + " cash, " + h.money(g.cn) + " non-cash" }];
+  }
+
+  function html(X, h) {
+    if (!X) return '<p class="callout">Upload the exports under Data sources to see this report.</p>';
+    var ns = X.grand.noSale;
+    return h.kp + '<div class="fs-secw">' + h.card("Sector-wise breakdown", h.table(X.table),
+      "Cash = receipts in the cash banks, non-cash = credit notes and rebates, as on the Collections page (Receipt vs Applied export). " +
+      "Amounts in PKR. Current month = the report month. Received % = received ÷ sale." +
+      (ns ? " " + h.nf.format(ns) + " orders are only in the Paid Percentage file, so their invoiced amount is used as the sale." : "")) + "</div>";
+  }
+
+  // The table must fit the page width with no scroll bar: shrink the font until it fits.
+  function fit() {
+    var w = document.querySelector(".fs-secw .tw"), t = w && w.querySelector("table");
+    if (!t || !w.clientWidth) return;
+    var f = 12; t.style.fontSize = f + "pt";
+    while (t.scrollWidth > w.clientWidth + 1 && f > 6) { f -= 0.5; t.style.fontSize = f + "pt"; }
+  }
+  var fitT; window.addEventListener("resize", function () { clearTimeout(fitT); fitT = setTimeout(fit, 150); });
+
+  var css = document.createElement("style");
+  css.textContent = ".fs-secw table{font-size:12pt;width:100%}.fs-secw td,.fs-secw th{padding:6px 8px}.fs-secw .tw{overflow:hidden!important;max-height:none}" +
+    ".fs-secw td.t{min-width:0}";
+  document.head.appendChild(css);
+
+  window.FS_SEC = { build: build, kpis: kpis, html: html, fit: function () { setTimeout(fit, 0); } };
+})();
