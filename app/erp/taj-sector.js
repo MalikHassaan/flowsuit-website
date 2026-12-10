@@ -12,7 +12,8 @@
   var MN = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   var key = function (s) { return String(s || "").toLowerCase().replace(/[\s().-]+/g, ""); };
   var FKEY = {}; FILES.forEach(function (s) { FKEY[key(s)] = 1; });
-  // Amounts are whole rupees (type "count" = 1,234,567), as in the user's own sheet, not millions.
+  // Sale, invoiced, received and balance in millions (type "money"); the collection columns in whole rupees (type "count")
+  // (hassan, 2026-12-10: "collection in full rest amount in million").
   var label = function (k) { return MN[k % 12] + " " + Math.floor(k / 12); };
 
   // m: orders after the page filters; heads: receipt heads after the page filters ({head, sector, month, amount});
@@ -46,8 +47,8 @@
     var short = function (k) { return MN[k % 12].slice(0, 3) + " " + Math.floor(k / 12); };
     var lm = "Last month (" + short(prev) + ")", cm = "Current month (" + short(cur) + ")";
     var cols = [{ label: "Sector", type: "text" }, { label: "Category", type: "text" }, { label: "No. of orders", type: "count" },
-      { label: "Sale (incl. surcharges)", type: "count" }, { label: "Invoiced", type: "count" }, { label: "Received", type: "count" },
-      { label: "Balance", type: "count" }, { label: "Received % of sale", type: "pct" },
+      { label: "Sale (incl. surcharges)", type: "money" }, { label: "Invoiced", type: "money" }, { label: "Received", type: "money" },
+      { label: "Balance", type: "money" }, { label: "Received % of sale", type: "pct" },
       { label: lm + " Cash", type: "count", group: lm }, { label: lm + " Non-cash", type: "count", group: lm },
       { label: cm + " Cash", type: "count", group: cm }, { label: cm + " Non-cash", type: "count", group: cm }];
     var zero = function () { return { n: 0, sale: 0, inv: 0, rec: 0, bal: 0, pc: 0, pn: 0, cc: 0, cn: 0, noSale: 0 }; };
@@ -82,7 +83,7 @@
     var ns = X.grand.noSale;
     return h.kp + '<div class="fs-secw">' + h.card("Sector-wise breakdown", h.table(X.table),
       "Cash = receipts in the cash banks, non-cash = credit notes and rebates, as on the Collections page (Receipt vs Applied export). " +
-      "Amounts in PKR. Current month = the report month. Received % = received ÷ sale." +
+      "Sale, invoiced, received and balance in millions (M); collection in full rupees. Current month = the report month. Received % = received ÷ sale." +
       (ns ? " " + h.nf.format(ns) + " orders are only in the Paid Percentage file, so their invoiced amount is used as the sale." : "")) + "</div>";
   }
 
