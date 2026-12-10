@@ -92,13 +92,26 @@
     if (!t || !w.clientWidth) return;
     var f = 12; t.style.fontSize = f + "pt";
     while (t.scrollWidth > w.clientWidth + 1 && f > 6) { f -= 0.5; t.style.fontSize = f + "pt"; }
+    // On a slide the whole table, grand total included, must also fit above the slide controls.
+    if (document.body.classList.contains("present")) {
+      var room = function () { return t.getBoundingClientRect().bottom <= window.innerHeight - 70; };
+      while (!room() && f > 6) { f -= 0.5; t.style.fontSize = f + "pt"; }
+    }
   }
+  new MutationObserver(function () { setTimeout(fit, 300); }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
   var fitT; window.addEventListener("resize", function () { clearTimeout(fitT); fitT = setTimeout(fit, 150); });
 
   var css = document.createElement("style");
   css.textContent = ".fs-secw table{font-size:12pt;width:100%}.fs-secw td,.fs-secw th{padding:6px 8px}.fs-secw .tw{overflow:hidden!important;max-height:none}" +
-    ".fs-secw td.t{min-width:0}";
+    ".fs-secw td.t{min-width:0}body.present .fs-secw td,body.present .fs-secw th{padding:2px 6px;line-height:1.15}";
   document.head.appendChild(css);
+
+  // A saved "ticked reports" list (Export PDF > Choose dashboards, Present > Ticked) predates this page, so tick it once.
+  try {
+    var ps = JSON.parse(localStorage.getItem("taj-pdf3") || "null");
+    if (Array.isArray(ps) && ps.indexOf("secwise") < 0 && !localStorage.getItem("taj-secw-ticked")) { ps.push("secwise"); localStorage.setItem("taj-pdf3", JSON.stringify(ps)); }
+    localStorage.setItem("taj-secw-ticked", "1");
+  } catch (e) { /* storage blocked: nothing to fix */ }
 
   window.FS_SEC = { build: build, kpis: kpis, html: html, fit: function () { setTimeout(fit, 0); } };
 })();
