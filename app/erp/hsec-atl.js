@@ -34,18 +34,38 @@
   }
 
   // A list the laptop sent but did not finish reading (the laptop went off, or an older script): read it from here.
-  var stepping = false, stepAt = "", stepErr = "", busyN = 0;
+  var stepping = false, stepAt = "", stepErr = "", busyN = 0, pct = 0;
+  // A thin bar across the top of every HSEC screen while the list is read, with the percentage.
+  function topBar() {
+    var b = document.getElementById("fsAtlBar");
+    if (!stepping) { if (b) b.remove(); return; }
+    if (!b) {
+      b = document.createElement("div"); b.id = "fsAtlBar";
+      b.style.cssText = "position:fixed;top:0;left:0;right:0;height:22px;z-index:99999;background:#e6eef7;font:600 12px/22px system-ui,sans-serif;color:#13304f;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.15)";
+      b.innerHTML = "<div style=\"position:absolute;left:0;top:0;bottom:0;background:#1F6FB8;opacity:.35;transition:width .4s\"></div><span style=\"position:relative\"></span>";
+      (document.body || document.documentElement).appendChild(b);
+    }
+    b.firstChild.style.width = pct + "%";
+    b.lastChild.textContent = "FBR ATL: reading the list your laptop sent, " + pct + "% (keep HSEC open)";
+  }
+  function bar() {
+    return "<div style=\"margin:8px 0 4px;height:18px;border-radius:9px;background:#e6eef7;overflow:hidden;max-width:640px;position:relative\">" +
+      "<div style=\"height:100%;width:" + pct + "%;background:#1F6FB8;transition:width .4s\"></div>" +
+      "<span style=\"position:absolute;inset:0;text-align:center;font:600 12px/18px system-ui,sans-serif;color:#13304f\">" + pct + "%</span></div>";
+  }
   function stepOn() {
-    if (stepping || stepErr) return; stepping = true;
+    if (stepping || stepErr) return; stepping = true; pct = 0; topBar();
     var go = function () {
       call("POST", { step: true }).then(function (r) {
         if (r && r.more) {
           busyN = r.busy ? busyN + 1 : 0;
+          if (typeof r.pct === "number") pct = r.pct;
+          topBar();
           stepAt = r.busy ? "Waiting: another read is running on the server (" + busyN + ")." : r.at ? "Now at " + r.at + ", " + Number(r.rows || 0).toLocaleString() + " NTNs so far." : stepAt;
           if (onTab()) safe(function () { render(); });
           setTimeout(go, r.busy ? 5000 : 200); return;
         }
-        stepping = false; stepAt = "";
+        stepping = false; stepAt = ""; pct = 100; topBar();
         if (r && r.error) stepErr = r.error;
         load();
       });
@@ -81,7 +101,7 @@
     var err = st.lastError && (!st.at || st.lastError.at > st.at)
       ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>The last check failed (" + esc(st.lastError.at) + ").</b> " + esc(st.lastError.msg) + " Supplier statuses were left as they were.</div>" : "";
     var run = stepErr ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>Reading the list your laptop sent stopped.</b> " + esc(stepErr) + " Send this to Claude.</div>"
-      : stepping ? "<p><b>Reading the list your laptop sent.</b> Keep this page open for a minute or two. " + esc(stepAt || "Starting…") + "</p>"
+      : stepping ? "<p><b>Reading the list your laptop sent.</b> Keep HSEC open (any screen) for a minute or two. " + esc(stepAt || "Starting…") + "</p>" + bar()
       : st.running ? "<p><b>A check is running on the server now.</b> It takes a few minutes; this page updates by itself.</p>" : "";
     var btn = st.admin && !st.laptop ? "<button class=\"btn\" id=\"fsAtlNow\"" + (st.running ? " disabled" : "") + ">Check now</button> " : "";
     var lap = st.admin ? "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Laptop download</b> " +

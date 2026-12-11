@@ -103,8 +103,10 @@ function atl_scan_init(string $file, array $keys): array
         throw new RuntimeException('The ATL file is not a readable Excel file.');
     }
     $shared = false;
+    $S['size'] = [];
     for ($i = 0; $i < $zip->numFiles; $i++) {
         $n = (string) $zip->getNameIndex($i);
+        $S['size'][$n] = (int) ($zip->statIndex($i)['size'] ?? 0);
         if (preg_match('#^xl/worksheets/sheet\d+\.xml$#', $n)) {
             $S['sheets'][] = $n;
         } elseif ($n === 'xl/sharedStrings.xml') {
@@ -134,6 +136,26 @@ function atl_scan_init(string $file, array $keys): array
         $S['tags'] .= basename($mem) . ': ' . implode(' ', array_slice(array_unique($m[1]), 0, 12)) . '. ';
     }
     return $S;
+}
+
+// How far a step-wise scan has got, 0-100 (texts count as half the work when the file has them).
+function atl_progress(array $S): int
+{
+    $sz = $S['size'] ?? [];
+    $sheets = $S['sheets'] ?? [];
+    if (($S['phase'] ?? '') === 'done') {
+        return 100;
+    }
+    $hasStr = isset($sz['xl/sharedStrings.xml']);
+    $done = 0.0;
+    if (($S['phase'] ?? '') === 'strings') {
+        $done = ($S['off'] ?? 0) / max(1, $sz['xl/sharedStrings.xml'] ?? 1) * 0.5;
+    } elseif (($S['phase'] ?? '') === 'sheets' && $sheets) {
+        $cur = $sheets[$S['sheet']] ?? '';
+        $part = (($S['sheet'] ?? 0) + ($S['off'] ?? 0) / max(1, $sz[$cur] ?? 1)) / count($sheets);
+        $done = $hasStr ? 0.5 + $part * 0.5 : $part;
+    }
+    return (int) max(0, min(99, floor($done * 100)));
 }
 
 // Scans on until done or past $deadline. Returns true when the whole file has been read.
@@ -560,7 +582,7 @@ function atl_upload_step(): array
         }
     });
     try {
-        if (!isset($S['tags'])) {    // a list sent before tag prefixes were looked for: start its reading again
+        if (!isset($S['tags']) || !isset($S['size'])) {    // a list sent before tag prefixes were looked for: start its reading again
             $S = atl_scan_init($file, atl_keys()) + ['mb' => $S['mb'] ?? '?', 't0' => $S['t0'] ?? microtime(true)];
         }
         $S['keys'] = array_map(fn () => true, $S['keys']);
@@ -571,7 +593,7 @@ function atl_upload_step(): array
             file_put_contents($dir . '/scan.json.new', json_encode($S));
             rename($dir . '/scan.json.new', $dir . '/scan.json');
             $step = $S['phase'] === 'strings' ? 'texts' : 'sheet ' . ($S['sheet'] + 1) . ' of ' . count($S['sheets']);
-            return ['ok' => true, 'more' => true, 'at' => $step, 'rows' => $S['rows']];
+            return ['ok' => true, 'more' => true, 'at' => $step, 'rows' => $S['rows'], 'pct' => atl_progress($S)];
         }
         $n = atl_apply_found(['found' => $S['found'], 'rows' => $S['rows'], 'tags' => $S['tags'] ?? ''], 'Laptop download, ' . $S['mb'] . ' MB', (float) $S['t0']);
         @unlink($file);
