@@ -405,9 +405,13 @@ function atl_api(array $me, string $method): void
         $st['due'] = atl_due();
         $st['admin'] = (bool) $me['is_admin'];
         $st['laptop'] = erp_setting('atl_key') !== null;
+        $st['pending'] = is_file(atl_dir() . '/scan.json') && is_file(atl_dir() . '/atl.upload');
         taj_json($st);
     }
     $in = json_decode((string) file_get_contents('php://input'), true) ?: [];
+    if (!empty($in['step'])) {
+        taj_json(atl_upload_step());
+    }
     if (!empty($in['script'])) {
         if (!$me['is_admin']) {
             taj_json(['error' => 'Only an admin can make the laptop script.']);
@@ -459,7 +463,7 @@ function atl_upload(): void
         return $u === 'g' ? $n << 30 : ($u === 'm' ? $n << 20 : ($u === 'k' ? $n << 10 : $n));
     };
     if (isset($_GET['step'])) {
-        atl_upload_step();
+        taj_json(atl_upload_step());
     }
     if (isset($_GET['info'])) {
         $lim = min(array_filter([$bytes((string) ini_get('post_max_size')), 32 << 20]));
@@ -510,17 +514,18 @@ function atl_upload(): void
 }
 
 // One step of reading an uploaded list (see atl_upload). Answers {more: true} until done, then the counts.
-function atl_upload_step(): void
+// The laptop script drives it; an open FBR ATL check page also does, so a list is finished even if the laptop stops.
+function atl_upload_step(): array
 {
     $dir = atl_dir();
     $file = $dir . '/atl.upload';
     $S = json_decode((string) @file_get_contents($dir . '/scan.json'), true);
     if (!is_array($S) || !is_file($file)) {
-        taj_json(['error' => 'No uploaded list is waiting. Run the laptop script again.'], 409);
+        return ['error' => 'No uploaded list is waiting. Run the laptop script again.'];
     }
     $lock = fopen($dir . '/run.lock', 'c');
     if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
-        taj_json(['ok' => true, 'more' => true, 'busy' => true]);
+        return ['ok' => true, 'more' => true, 'busy' => true];
     }
     @set_time_limit(120);
     @ini_set('memory_limit', '256M');
@@ -534,12 +539,12 @@ function atl_upload_step(): void
             file_put_contents($dir . '/scan.json.new', json_encode($S));
             rename($dir . '/scan.json.new', $dir . '/scan.json');
             $step = $S['phase'] === 'strings' ? 'texts' : 'sheet ' . ($S['sheet'] + 1) . ' of ' . count($S['sheets']);
-            taj_json(['ok' => true, 'more' => true, 'at' => $step, 'rows' => $S['rows']]);
+            return ['ok' => true, 'more' => true, 'at' => $step, 'rows' => $S['rows']];
         }
         $n = atl_apply_found(['found' => $S['found'], 'rows' => $S['rows']], 'Laptop download, ' . $S['mb'] . ' MB', (float) $S['t0']);
         @unlink($file);
         @unlink($dir . '/scan.json');
-        taj_json(['ok' => true, 'more' => false, 'rows' => $S['rows']] + $n);
+        return ['ok' => true, 'more' => false, 'rows' => $S['rows']] + $n;
     } catch (Throwable $ex) {
         @unlink($file);
         @unlink($dir . '/scan.json');
@@ -547,7 +552,7 @@ function atl_upload_step(): void
         $st['lastError'] = ['at' => date('Y-m-d H:i'), 'ts' => time(), 'msg' => 'Laptop upload: ' . $ex->getMessage()];
         atl_save_status($st);
         @file_put_contents(erp_data_dir() . '/erp-errors.log', '[' . date('Y-m-d H:i:s') . '] ATL upload ' . $ex->getMessage() . "\n", FILE_APPEND);
-        taj_json(['error' => $ex->getMessage()]);
+        return ['error' => $ex->getMessage()];
     } finally {
         flock($lock, LOCK_UN);
         fclose($lock);

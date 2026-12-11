@@ -23,10 +23,24 @@
     call("GET").then(function (j) {
       loading = false; if (!j) return; st = j;
       fixRates();
+      if (j.pending) stepOn();
       if (onTab()) safe(function () { render(); });
       if (j.running && !poll) poll = setInterval(function () { load(); }, 15000);
       if (!j.running && poll) { clearInterval(poll); poll = null; }
     });
+  }
+
+  // A list the laptop sent but did not finish reading (the laptop went off, or an older script): read it from here.
+  var stepping = false, stepAt = "";
+  function stepOn() {
+    if (stepping) return; stepping = true;
+    var go = function () {
+      call("POST", { step: true }).then(function (r) {
+        if (r && r.more) { stepAt = r.at ? "Reading " + r.at + " (" + Number(r.rows || 0).toLocaleString() + " NTNs so far)" : stepAt; if (onTab()) safe(function () { render(); }); setTimeout(go, r.busy ? 5000 : 200); return; }
+        stepping = false; stepAt = ""; load();
+      });
+    };
+    go();
   }
 
   // Stored WHT % on suppliers whose filer status changed (editors only, a few at a time).
@@ -56,7 +70,8 @@
       : "<b>Not checked yet.</b> The server downloads the list from FBR once a day.";
     var err = st.lastError && (!st.at || st.lastError.at > st.at)
       ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>The last check failed (" + esc(st.lastError.at) + ").</b> " + esc(st.lastError.msg) + " Supplier statuses were left as they were.</div>" : "";
-    var run = st.running ? "<p><b>A check is running on the server now.</b> It takes a few minutes; this page updates by itself.</p>" : "";
+    var run = stepping ? "<p><b>Reading the list your laptop sent.</b> Keep this page open for a minute or two. " + esc(stepAt) + "</p>"
+      : st.running ? "<p><b>A check is running on the server now.</b> It takes a few minutes; this page updates by itself.</p>" : "";
     var btn = st.admin && !st.laptop ? "<button class=\"btn\" id=\"fsAtlNow\"" + (st.running ? " disabled" : "") + ">Check now</button> " : "";
     var lap = st.admin ? "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Laptop download</b> " +
       (st.laptop ? "(set up; making a new script switches the old one off). " : "(not set up). ") +
