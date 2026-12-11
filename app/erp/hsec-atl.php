@@ -224,7 +224,7 @@ function atl_apply(string $file, string $source): array
             }
         }
         $db->exec('COMMIT');
-        atl_save_status(['ok' => true, 'at' => date('Y-m-d H:i'), 'source' => $source, 'rows' => $scan['rows'],
+        atl_save_status(['ok' => true, 'at' => date('Y-m-d H:i'), 'ts' => time(), 'source' => $source, 'rows' => $scan['rows'],
             'secs' => (int) round(microtime(true) - $t0), 'counts' => $n, 'results' => $res]);
     } catch (Throwable $ex) {
         if ($db->inTransaction()) {
@@ -284,7 +284,7 @@ function atl_run(string $why): array
         return ['ok' => true] + $n;
     } catch (Throwable $ex) {
         $st = atl_status();
-        $st['lastError'] = ['at' => date('Y-m-d H:i'), 'msg' => $ex->getMessage()];
+        $st['lastError'] = ['at' => date('Y-m-d H:i'), 'ts' => time(), 'msg' => $ex->getMessage()];
         $st['ok'] = $st['ok'] ?? false;
         atl_save_status($st);
         @file_put_contents(erp_data_dir() . '/erp-errors.log', '[' . date('Y-m-d H:i:s') . '] ATL ' . $ex->getMessage() . "\n", FILE_APPEND);
@@ -300,6 +300,10 @@ function atl_run(string $why): array
 function atl_due(): bool
 {
     $st = atl_status();
+    // Once the laptop sends the list, the server stops trying FBR itself unless the laptop has missed two days.
+    if (str_starts_with((string) ($st['source'] ?? ''), 'Laptop') && time() - (strtotime((string) ($st['at'] ?? '')) ?: 0) < 48 * 3600) {
+        return false;
+    }
     $last = max(strtotime((string) ($st['at'] ?? '')) ?: 0, strtotime((string) ($st['lastError']['at'] ?? '')) ?: 0,
         (int) @filemtime(atl_dir() . '/started'));
     return time() - $last > ATL_STALE;
@@ -315,14 +319,25 @@ function atl_api(array $me, string $method): void
         if (!erp_can($me, 'hsec', 'edit')) {
             unset($st['results']);
         }
-        $st['running'] = is_file(atl_dir() . '/started') && time() - filemtime(atl_dir() . '/started') < 3600
-            && (strtotime((string) ($st['at'] ?? '')) ?: 0) < filemtime(atl_dir() . '/started')
-            && (strtotime((string) ($st['lastError']['at'] ?? '')) ?: 0) < filemtime(atl_dir() . '/started') - 60;
+        $sf = atl_dir() . '/started';
+        $done = max((int) ($st['ts'] ?? 0) ?: (strtotime((string) ($st['at'] ?? '')) ?: 0) + 59,
+            (int) ($st['lastError']['ts'] ?? 0) ?: (strtotime((string) ($st['lastError']['at'] ?? '')) ?: 0) + 59);
+        clearstatcache();
+        $st['running'] = is_file($sf) && time() - filemtime($sf) < 3600 && $done < filemtime($sf);
         $st['due'] = atl_due();
         $st['admin'] = (bool) $me['is_admin'];
+        $st['laptop'] = erp_setting('atl_key') !== null;
         taj_json($st);
     }
     $in = json_decode((string) file_get_contents('php://input'), true) ?: [];
+    if (!empty($in['script'])) {
+        if (!$me['is_admin']) {
+            taj_json(['error' => 'Only an admin can make the laptop script.']);
+        }
+        $key = bin2hex(random_bytes(24));
+        erp_setting_set('atl_key', hash('sha256', $key));
+        taj_json(['ok' => true, 'name' => 'flowsuit-fbr-atl.ps1', 'b64' => base64_encode(atl_script($key))]);   // base64: no path rewriting
+    }
     $force = !empty($in['force']) && $me['is_admin'];
     if (!$force && !atl_due()) {
         taj_json(['ok' => true, 'started' => false]);
@@ -347,4 +362,191 @@ function atl_api(array $me, string $method): void
     }
     atl_run($force ? 'checked now by ' . $me['name'] : 'daily check');
     exit;
+}
+
+// POST /erp/atl-upload: the laptop script sends the list it downloaded from FBR in pieces (FBR turns the hosting
+// server away; hassan chose the laptop route 2026-12-11). Header X-ATL-Key; ?info=1 gives the piece size, then
+// ?id=<run>&n=<0..of-1>&of=<count> with the raw bytes. After the last piece the list is checked and applied.
+function atl_upload(): void
+{
+    $sent = (string) ($_SERVER['HTTP_X_ATL_KEY'] ?? '');
+    $hash = erp_setting('atl_key');
+    if ($sent === '' || erp_too_many_attempts() || !$hash || !hash_equals($hash, hash('sha256', $sent))) {
+        erp_db()->prepare('INSERT INTO login_attempts (ip, at) VALUES (?, ?)')->execute([erp_ip(), time()]);
+        taj_json(['error' => 'Key not accepted. Make a new laptop script in HSEC > Payables > FBR ATL check.'], 403);
+    }
+    $bytes = function (string $v): int {
+        $n = (int) $v;
+        $u = strtolower(substr(trim($v), -1));
+        return $u === 'g' ? $n << 30 : ($u === 'm' ? $n << 20 : ($u === 'k' ? $n << 10 : $n));
+    };
+    if (isset($_GET['info'])) {
+        $lim = min(array_filter([$bytes((string) ini_get('post_max_size')), 32 << 20]));
+        taj_json(['ok' => true, 'chunk' => max(1 << 20, min(16 << 20, $lim - (256 << 10)))]);
+    }
+    $id = preg_replace('/[^a-f0-9]/', '', strtolower((string) ($_GET['id'] ?? '')));
+    $n = (int) ($_GET['n'] ?? -1);
+    $of = (int) ($_GET['of'] ?? 0);
+    if (strlen($id) < 16 || $of < 1 || $of > 2000 || $n < 0 || $n >= $of || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+        taj_json(['error' => 'Bad request.'], 400);
+    }
+    $dir = atl_dir();
+    foreach (glob($dir . '/up-*') ?: [] as $old) {
+        if (filemtime($old) < time() - 86400) {
+            @unlink($old);
+        }
+    }
+    $part = $dir . '/up-' . $id . '.part';
+    $cnt = $dir . '/up-' . $id . '.n';
+    $have = is_file($cnt) ? (int) file_get_contents($cnt) : 0;
+    if ($n < $have) {
+        taj_json(['ok' => true, 'have' => $have]);   // a piece sent again after a lost answer
+    }
+    if ($n !== $have) {
+        taj_json(['error' => 'Piece ' . $n . ' came before piece ' . $have . '.', 'have' => $have], 409);
+    }
+    $in = fopen('php://input', 'rb');
+    $out = fopen($part, $n === 0 ? 'wb' : 'ab');
+    $len = stream_copy_to_stream($in, $out);
+    fclose($in);
+    fclose($out);
+    if (!$len) {
+        taj_json(['error' => 'Piece ' . $n . ' arrived empty (too big for the server?).'], 400);
+    }
+    file_put_contents($cnt, (string) ($n + 1));
+    if ($n + 1 < $of) {
+        taj_json(['ok' => true, 'have' => $n + 1]);
+    }
+    // Last piece: answer the laptop, then check and apply the list.
+    @unlink($cnt);
+    $file = $dir . '/atl.upload';
+    rename($part, $file);
+    touch($dir . '/started');
+    $mb = number_format(filesize($file) / 1048576, 0);
+    $body = json_encode(['ok' => true, 'done' => true, 'mb' => $mb]);
+    header('Content-Type: application/json; charset=utf-8');
+    header('Content-Length: ' . strlen($body));
+    header('Connection: close');
+    ignore_user_abort(true);
+    echo $body;
+    if (function_exists('fastcgi_finish_request')) {
+        fastcgi_finish_request();
+    } elseif (function_exists('litespeed_finish_request')) {
+        litespeed_finish_request();
+    } else {
+        @ob_end_flush();
+        flush();
+    }
+    @set_time_limit(0);
+    @ini_set('memory_limit', '256M');
+    $lock = fopen($dir . '/run.lock', 'c');
+    if ($lock && flock($lock, LOCK_EX)) {
+        try {
+            atl_apply($file, 'Laptop download, ' . $mb . ' MB');
+        } catch (Throwable $ex) {
+            $st = atl_status();
+            $st['lastError'] = ['at' => date('Y-m-d H:i'), 'ts' => time(), 'msg' => $ex->getMessage()];
+            atl_save_status($st);
+            @file_put_contents(erp_data_dir() . '/erp-errors.log', '[' . date('Y-m-d H:i:s') . '] ATL upload ' . $ex->getMessage() . "\n", FILE_APPEND);
+        } finally {
+            flock($lock, LOCK_UN);
+            fclose($lock);
+        }
+    }
+    @unlink($file);
+    exit;
+}
+
+// The Windows script: downloads the ATL from FBR once a day, the first time the laptop is used (sign-in, unlock, or 9 AM) and sends it
+// to the server. Run once by hand to set up the task; the task runs it with -Run.
+function atl_script(string $key): string
+{
+    $host = $_SERVER['HTTP_HOST'] ?? 'flowsuit.net';
+    $ps = <<<'PS'
+# FlowSuit: FBR Active Taxpayer List (ATL) for HSEC suppliers, once a day the first time the laptop is used.
+# Downloads the ATL from FBR on this laptop and sends it to FlowSuit, which marks each supplier Filer / Non-filer.
+# Keep this file private. Made {MADE}. Making a new script in HSEC switches this one off.
+# First time: right-click this file and choose "Run with PowerShell". That sets up the daily task and runs it now.
+param([switch]$Run)
+$key = '{KEY}'
+$fbr = '{FBR}'
+$up = 'https://{HOST}/erp/atl-upload'
+$folder = Join-Path $env:LOCALAPPDATA 'FlowSuit ATL'
+New-Item -ItemType Directory -Force -Path $folder | Out-Null
+$log = Join-Path $folder 'atl-log.txt'
+function Note($t) { Add-Content -Path $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm') + '  ' + $t); if (-not $Run) { Write-Host $t } }
+
+if (-not $Run) {
+    $me = $MyInvocation.MyCommand.Path
+    $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $me + '" -Run')
+    # Runs at sign-in and when the laptop is unlocked or woken, plus a daily time as a fallback; the script itself
+    # does the work only once per day.
+    $trg = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME), (New-ScheduledTaskTrigger -Daily -At '9:00 AM'))
+    try {
+        $cls = Get-CimClass -Namespace 'Root/Microsoft/Windows/TaskScheduler' -ClassName 'MSFT_TaskSessionStateChangeTrigger'
+        $trg += New-CimInstance -CimClass $cls -Property @{ StateChange = 8 } -ClientOnly
+    } catch { }
+    $set = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 15) -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+    Register-ScheduledTask -TaskName 'FlowSuit FBR ATL' -Description 'Downloads the FBR ATL and sends it to FlowSuit HSEC, once a day when the laptop is first used' -Action $act -Trigger $trg -Settings $set -Force | Out-Null
+    Write-Host 'Daily ATL check is set up (task "FlowSuit FBR ATL"): once a day, the first time the laptop is used. Running it now; the download is about 350 MB...'
+}
+
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+$ProgressPreference = 'SilentlyContinue'
+$file = Join-Path $folder 'ATL.xlsx'
+$done = Join-Path $folder 'last-ok.txt'
+$today = Get-Date -Format 'yyyy-MM-dd'
+if ($Run -and (Test-Path $done) -and ((Get-Content $done -ErrorAction SilentlyContinue) -eq $today)) { exit 0 }   # already sent today
+try {
+    $ok = $false
+    for ($try = 1; $try -le 3 -and -not $ok; $try++) {
+        try {
+            Invoke-WebRequest -Uri $fbr -OutFile $file -UseBasicParsing -TimeoutSec 3600 -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
+            $ok = $true
+        } catch {
+            $last = $_.Exception.Message
+            if ($try -lt 3) { Start-Sleep -Seconds 300 }
+        }
+    }
+    if (-not $ok) { throw ('FBR download failed: ' + $last) }
+    $len = (Get-Item $file).Length
+    $rd = [IO.File]::OpenRead($file); $head = New-Object byte[] 2; [void]$rd.Read($head, 0, 2); $rd.Close()
+    if ($len -lt 50MB -or $head[0] -ne 80 -or $head[1] -ne 75) { throw ('FBR did not send the Excel list (got ' + [math]::Round($len / 1MB, 1) + ' MB). The FBR link may have changed.') }
+    $h = @{ 'X-ATL-Key' = $key }
+    $chunk = [int](Invoke-RestMethod -Uri ($up + '?info=1') -Headers $h -UseBasicParsing -TimeoutSec 60).chunk
+    $id = [guid]::NewGuid().ToString('N')
+    $of = [int][math]::Ceiling($len / $chunk)
+    $fs = [IO.File]::OpenRead($file)
+    try {
+        $buf = New-Object byte[] $chunk
+        for ($n = 0; $n -lt $of; $n++) {
+            $got = 0
+            while ($got -lt $chunk) { $r = $fs.Read($buf, $got, $chunk - $got); if ($r -le 0) { break }; $got += $r }
+            if ($got -eq $chunk) { $body = $buf } else { $body = New-Object byte[] $got; [Array]::Copy($buf, $body, $got) }
+            $sent = $false
+            for ($t = 1; $t -le 4 -and -not $sent; $t++) {
+                try {
+                    $res = Invoke-RestMethod -Method Post -Uri ($up + '?id=' + $id + '&n=' + $n + '&of=' + $of) -Headers $h -Body $body -ContentType 'application/octet-stream' -UseBasicParsing -TimeoutSec 600
+                    $sent = $true
+                } catch {
+                    $last = $_.Exception.Message
+                    Start-Sleep -Seconds (20 * $t)
+                }
+            }
+            if (-not $sent) { throw ('Sending piece ' + ($n + 1) + ' of ' + $of + ' failed: ' + $last) }
+        }
+    } finally { $fs.Close() }
+    Set-Content -Path $done -Value $today
+    Note ('OK: ' + [math]::Round($len / 1MB) + ' MB sent to FlowSuit in ' + $of + ' pieces. Results: HSEC > Payables > FBR ATL check.')
+} catch {
+    Note ('FAILED: ' + $_.Exception.Message)
+    if (-not $Run) { Read-Host 'Press Enter to close' }
+    exit 1
+} finally {
+    Remove-Item $file -ErrorAction SilentlyContinue
+}
+if (-not $Run) { Read-Host 'Done. Press Enter to close' }
+PS;
+    $ps = strtr($ps, ['{MADE}' => erp_now(), '{KEY}' => $key, '{HOST}' => $host, '{FBR}' => str_replace("'", "''", erp_setting('atl_url') ?: ATL_URL)]);
+    return str_replace("\n", "\r\n", $ps) . "\r\n";
 }

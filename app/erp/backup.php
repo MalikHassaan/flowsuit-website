@@ -168,10 +168,10 @@ function erp_backups_page(bool $post): void
 function erp_backup_script(string $key, string $folder, string $drive = ''): string
 {
     $host = $_SERVER['HTTP_HOST'] ?? 'flowsuit.net';
-    // Run once by hand: it sets up the Windows task (daily 9:00 AM; if the laptop was off or asleep, as soon as
-    // it is back on with internet) and makes the first backup. The task then runs it with -Run.
+    // Run once by hand: it sets up the Windows task (sign-in, unlock and 9:00 AM; it backs up once a day, the first
+    // time the laptop is used that day, hassan 2026-12-11) and makes the first backup. The task then runs it with -Run.
     $ps = <<<'PS'
-# FlowSuit backup: the whole ERP and the website, to this laptop and to Google Drive, every day at 9:00 AM.
+# FlowSuit backup: the whole ERP and the website, to this laptop and to Google Drive, once a day when the laptop is first used.
 # Keep this file private: anyone with it can download your ERP data.
 # Made {MADE}. Downloading a new script from FlowSuit ERP > Backups switches this one off.
 # First time: right-click this file and choose "Run with PowerShell". That sets up the daily backup and makes one now.
@@ -188,15 +188,22 @@ function Note($t) { Add-Content -Path $log -Value ((Get-Date -Format 'yyyy-MM-dd
 if (-not $Run) {
     $me = $MyInvocation.MyCommand.Path
     $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $me + '" -Run')
-    $trg = New-ScheduledTaskTrigger -Daily -At '9:00 AM'
-    $set = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -RestartCount 6 -RestartInterval (New-TimeSpan -Minutes 10) -ExecutionTimeLimit (New-TimeSpan -Hours 2)
-    Register-ScheduledTask -TaskName 'FlowSuit backup' -Description 'FlowSuit ERP and website backup, daily 9:00 AM' -Action $act -Trigger $trg -Settings $set -Force | Out-Null
-    Write-Host 'Daily backup at 9:00 AM is set up (task "FlowSuit backup"). Making the first backup now...'
+    # Runs at sign-in and when the laptop is unlocked or woken, plus a daily time as a fallback; the script itself
+    # does the work only once per day.
+    $trg = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME), (New-ScheduledTaskTrigger -Daily -At '9:00 AM'))
+    try {
+        $cls = Get-CimClass -Namespace 'Root/Microsoft/Windows/TaskScheduler' -ClassName 'MSFT_TaskSessionStateChangeTrigger'
+        $trg += New-CimInstance -CimClass $cls -Property @{ StateChange = 8 } -ClientOnly
+    } catch { }
+    $set = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -RestartCount 6 -RestartInterval (New-TimeSpan -Minutes 10) -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+    Register-ScheduledTask -TaskName 'FlowSuit backup' -Description 'FlowSuit ERP and website backup, once a day when the laptop is first used' -Action $act -Trigger $trg -Settings $set -Force | Out-Null
+    Write-Host 'Daily backup is set up (task "FlowSuit backup"): once a day, the first time the laptop is used. Making the first backup now...'
 }
 
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 $file = Join-Path $folder ('flowsuit-erp-backup-' + (Get-Date -Format 'yyyy-MM-dd') + '.zip')
 $part = $file + '.part'
+if ($Run -and (Test-Path $file)) { exit 0 }   # today's backup is already made
 # Three tries, ten minutes apart, in case the internet is not up yet after the laptop wakes.
 $err = ''
 for ($try = 1; $try -le 3; $try++) {
