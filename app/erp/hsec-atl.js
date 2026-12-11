@@ -58,6 +58,10 @@
       ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>The last check failed (" + esc(st.lastError.at) + ").</b> " + esc(st.lastError.msg) + " Supplier statuses were left as they were.</div>" : "";
     var run = st.running ? "<p><b>A check is running on the server now.</b> It takes a few minutes; this page updates by itself.</p>" : "";
     var btn = st.admin ? "<button class=\"btn\" id=\"fsAtlNow\"" + (st.running ? " disabled" : "") + ">Check now</button> " : "";
+    var lap = st.admin ? "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Laptop download</b> " +
+      (st.laptop ? "(set up; making a new script switches the old one off). " : "(not set up). ") +
+      "FBR turns the hosting server away, so a laptop in Pakistan downloads the list once a day, the first time it is used, and sends it here. " +
+      "<button class=\"btn\" id=\"fsAtlScript\">Download laptop script</button></div>" : "";
     var rows = [], none = [], R = st.results || {}, V = {};
     ((Store.data && Store.data.vendors) || []).forEach(function (v) { V[v.id] = v; });
     Object.keys(R).forEach(function (id) {
@@ -74,11 +78,24 @@
     var miss = none.length ? "<div class=\"panel\" style=\"border-left:4px solid #d08a00;padding:10px 14px;margin:10px 0\"><b>" + none.length + " suppliers have no NTN or CNIC</b>, so they cannot be checked and keep their current status: " + none.join(", ") + ". Add the NTN on the supplier.</div>" : "";
     return "<div data-fsatl>" + "<p>" + head + "</p>" + err + run +
       (st.at ? "<div class=\"kpis\">" + card("Filers (on the ATL)", c.filer || 0) + card("Non-filers", c.non || 0, c.non ? "warn" : "") + card("No NTN", c.none || 0, c.none ? "warn" : "") + card("Changed at the last check", c.changed || 0) + "</div>" : "") +
-      miss + table + "<p>" + btn + "</p>" +
+      miss + table + "<p>" + btn + "</p>" + lap +
       "<p class=\"muted\">A supplier not found on the list is set to Non-filer, and its withholding rate becomes the section rate × the non-filer multiple in Setup › Tax rates. NTNs are matched on their first 7 digits; a CNIC on all 13.</p></div>";
   }
 
   document.addEventListener("click", function (e) {
+    var sb = e.target && e.target.closest ? e.target.closest("#fsAtlScript") : null;
+    if (sb) {
+      e.preventDefault(); e.stopPropagation(); sb.disabled = true;
+      call("POST", { script: true }).then(function (j) {
+        sb.disabled = false;
+        if (!j || !j.b64) { sb.textContent = (j && j.error) || "Could not make the script"; return; }
+        var bin = atob(j.b64), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        var a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([u], { type: "text/plain" })); a.download = j.name;
+        document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+        if (st) st.laptop = true; sb.textContent = "Downloaded";
+      });
+      return;
+    }
     var t = e.target && e.target.closest ? e.target.closest("#fsAtlNow") : null;
     if (!t) return;
     e.preventDefault(); e.stopPropagation(); t.disabled = true; t.textContent = "Starting…";

@@ -22,8 +22,8 @@
 <?php endif; ?>
 </section>
 <section class="panel">
-  <h2>Back up to your laptop and Google Drive every day at 9:00 AM</h2>
-  <p class="muted">A small script on your laptop fetches the backup every morning, keeps the last 30 on the laptop and copies each one to Google Drive (last 14 kept there). If the laptop is off or asleep at 9:00, it runs as soon as the laptop is back on with internet. <?= $hasKey ? 'A script already exists; making a new one switches the old one off.' : '' ?></p>
+  <h2>Back up to your laptop and Google Drive once a day</h2>
+  <p class="muted">A small script on your laptop fetches the backup once a day, the first time the laptop is used (sign-in, unlock or 9:00 AM), keeps the last 30 on the laptop and copies each one to Google Drive (last 14 kept there). <?= $hasKey ? 'A script already exists; making a new one switches the old one off.' : '' ?></p>
   <form method="post" class="form backup-form">
     <?= erp_csrf_field() ?>
     <input type="hidden" name="action" value="script">
@@ -35,7 +35,7 @@
     <li>Install <b>Google Drive for desktop</b> (google.com/drive/download) and sign in with your Google account. A <b>Google Drive</b> drive (usually <b>G:</b>) appears in File Explorer.</li>
     <li>Click <b>Download backup script</b> above and save <b>flowsuit-backup.ps1</b> in <b>Documents</b>. Keep it private and don't move it later: it can download your ERP data, and the daily task runs it from there.</li>
     <li>Right-click the file and choose <b>Run with PowerShell</b>. If Windows asks to change the execution policy, answer <b>Y</b>.</li>
-    <li>It sets up a daily 9:00 AM task called <b>FlowSuit backup</b>, makes the first backup now and says where it saved it. Press Enter to close.</li>
+    <li>It sets up a task called <b>FlowSuit backup</b> that runs once a day when the laptop is first used, makes the first backup now and says where it saved it. Press Enter to close.</li>
     <li>Check <b>C:\FlowSuit Backups</b> and <b>Google Drive › FlowSuit Backups</b> for today's .zip. Each run is noted in <b>backup-log.txt</b> in the laptop folder.</li>
   </ol>
 </section>
