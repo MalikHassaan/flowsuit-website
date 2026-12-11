@@ -15,7 +15,10 @@
   function call(method, body) {
     var o = { method: method, credentials: "same-origin", headers: { "X-CSRF-Token": B.csrf || "" } };
     if (body) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(body); }
-    return fetch(API, o).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+    return fetch(API, o).then(function (r) {
+      if (r.ok) return r.json();
+      return r.text().then(function (t) { return method === "POST" ? { error: "The server answered " + r.status + ": " + String(t).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200) } : null; });
+    }).catch(function (e) { return method === "POST" ? { error: "No answer from the server (" + (e && e.message || "network") + ")." } : null; });
   }
   function onTab() { return /(^#|\/)atlcheck\b/.test(location.hash) || !!document.querySelector("[data-fsatl]"); }
   function load() {
@@ -31,13 +34,20 @@
   }
 
   // A list the laptop sent but did not finish reading (the laptop went off, or an older script): read it from here.
-  var stepping = false, stepAt = "";
+  var stepping = false, stepAt = "", stepErr = "", busyN = 0;
   function stepOn() {
-    if (stepping) return; stepping = true;
+    if (stepping || stepErr) return; stepping = true;
     var go = function () {
       call("POST", { step: true }).then(function (r) {
-        if (r && r.more) { stepAt = r.at ? "Reading " + r.at + " (" + Number(r.rows || 0).toLocaleString() + " NTNs so far)" : stepAt; if (onTab()) safe(function () { render(); }); setTimeout(go, r.busy ? 5000 : 200); return; }
-        stepping = false; stepAt = ""; load();
+        if (r && r.more) {
+          busyN = r.busy ? busyN + 1 : 0;
+          stepAt = r.busy ? "Waiting: another read is running on the server (" + busyN + ")." : r.at ? "Now at " + r.at + ", " + Number(r.rows || 0).toLocaleString() + " NTNs so far." : stepAt;
+          if (onTab()) safe(function () { render(); });
+          setTimeout(go, r.busy ? 5000 : 200); return;
+        }
+        stepping = false; stepAt = "";
+        if (r && r.error) stepErr = r.error;
+        load();
       });
     };
     go();
@@ -70,7 +80,8 @@
       : "<b>Not checked yet.</b> The server downloads the list from FBR once a day.";
     var err = st.lastError && (!st.at || st.lastError.at > st.at)
       ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>The last check failed (" + esc(st.lastError.at) + ").</b> " + esc(st.lastError.msg) + " Supplier statuses were left as they were.</div>" : "";
-    var run = stepping ? "<p><b>Reading the list your laptop sent.</b> Keep this page open for a minute or two. " + esc(stepAt) + "</p>"
+    var run = stepErr ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>Reading the list your laptop sent stopped.</b> " + esc(stepErr) + " Send this to Claude.</div>"
+      : stepping ? "<p><b>Reading the list your laptop sent.</b> Keep this page open for a minute or two. " + esc(stepAt || "Starting…") + "</p>"
       : st.running ? "<p><b>A check is running on the server now.</b> It takes a few minutes; this page updates by itself.</p>" : "";
     var btn = st.admin && !st.laptop ? "<button class=\"btn\" id=\"fsAtlNow\"" + (st.running ? " disabled" : "") + ">Check now</button> " : "";
     var lap = st.admin ? "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Laptop download</b> " +

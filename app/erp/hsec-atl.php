@@ -75,6 +75,9 @@ function atl_stream(string $file, string $member, int $off, string $mark, callab
         }
         $cut = strrpos($buf, $mark);
         if (!$cut) {
+            if (strlen($buf) > (48 << 20)) {
+                throw new RuntimeException('The ATL file is laid out differently than expected (no ' . $mark . ' in ' . ($member ?: 'file') . ').');
+            }
             $tail = $buf;            // no whole record yet: read more
             continue;
         }
@@ -115,6 +118,21 @@ function atl_scan_init(string $file, array $keys): array
         throw new RuntimeException('The ATL file has no sheets.');
     }
     $S['phase'] = $shared ? 'strings' : 'sheets';
+    // Tag prefixes (some programs write <x:row> instead of <row>) and, for error messages, the tag names in use.
+    $S['ps'] = $S['pw'] = '';
+    $S['tags'] = '';
+    foreach (array_filter([$shared ? 'xl/sharedStrings.xml' : '', $S['sheets'][0]]) as $mem) {
+        $h = @fopen('zip://' . $file . '#' . $mem, 'rb');
+        $head = $h ? (string) fread($h, 1 << 16) : '';
+        if ($h) {
+            fclose($h);
+        }
+        if (preg_match('#<(\w+:)?(sst|worksheet)\b#', $head, $m)) {
+            $S[$m[2] === 'sst' ? 'ps' : 'pw'] = $m[1] ?? '';
+        }
+        preg_match_all('#<([\w:]+)#', $head, $m);
+        $S['tags'] .= basename($mem) . ': ' . implode(' ', array_slice(array_unique($m[1]), 0, 12)) . '. ';
+    }
     return $S;
 }
 
@@ -142,11 +160,12 @@ function atl_scan_step(string $file, array &$S, float $deadline = INF): bool
     }
     // 1. Shared strings: the position of every string that is one of our keys.
     if ($S['phase'] === 'strings') {
-        $r = atl_stream($file, 'xl/sharedStrings.xml', $S['off'], '<si', function (string $c) use (&$S, $keys) {
-            if ($S['sst'] === null && preg_match('#<sst[^>]*\buniqueCount="(\d+)"#', $c, $m)) {
+        $p = preg_quote($S['ps'] ?? '', '#');
+        $r = atl_stream($file, 'xl/sharedStrings.xml', $S['off'], '<' . ($S['ps'] ?? '') . 'si', function (string $c) use (&$S, $keys, $p) {
+            if ($S['sst'] === null && preg_match('#<' . $p . 'sst[^>]*\buniqueCount="(\d+)"#', $c, $m)) {
                 $S['sst'] = (int) $m[1];
             }
-            if (!preg_match_all('#<si(?:\s[^>]*)?(?:/>|>(.*?)</si>)#s', $c, $m)) {
+            if (!preg_match_all('#<' . $p . 'si(?:\s[^>]*)?(?:/>|>(.*?)</' . $p . 'si>)#s', $c, $m)) {
                 return;
             }
             foreach ($m[1] as $t) {
@@ -174,8 +193,9 @@ function atl_scan_step(string $file, array &$S, float $deadline = INF): bool
     }
     // 2. The NTN column (B) of every sheet: a shared-string index, a number or an inline string.
     while ($S['phase'] === 'sheets') {
-        $r = atl_stream($file, $S['sheets'][$S['sheet']], $S['off'], '<row', function (string $c) use (&$S, $keys) {
-            if (!preg_match_all('#<c r="B\d+"([^>]*)>(?:<v>([^<]*)</v>|<is><t[^>]*>([^<]*)</t>)#', $c, $m)) {
+        $p = preg_quote($S['pw'] ?? '', '#');
+        $r = atl_stream($file, $S['sheets'][$S['sheet']], $S['off'], '<' . ($S['pw'] ?? '') . 'row', function (string $c) use (&$S, $keys, $p) {
+            if (!preg_match_all('#<' . $p . 'c r="B\d+"([^>]*)>(?:<' . $p . 'v>([^<]*)</' . $p . 'v>|<' . $p . 'is><' . $p . 't[^>]*>([^<]*)</' . $p . 't>)#', $c, $m)) {
                 return;
             }
             foreach ($m[1] as $j => $attr) {
@@ -273,7 +293,7 @@ function atl_apply_found(array $scan, string $source, float $t0): array
     $db = hsec_db();
     $sup = atl_suppliers($db);
     if ($scan['rows'] < ATL_MIN_ROWS) {
-        throw new RuntimeException('The downloaded file has only ' . number_format($scan['rows']) . ' NTNs, so it is not the full ATL. Suppliers were not changed.');
+        throw new RuntimeException('The downloaded file has only ' . number_format($scan['rows']) . ' NTNs, so it is not the full ATL. Suppliers were not changed.' . (!empty($scan['tags']) ? ' (' . trim($scan['tags']) . ')' : ''));
     }
     $today = date('Y-m-d');
     $res = [];
@@ -530,7 +550,19 @@ function atl_upload_step(): array
     @set_time_limit(120);
     @ini_set('memory_limit', '256M');
     touch($dir . '/started');
+    // A host limit (time or memory) stops PHP without an exception: record it so the page can say what happened.
+    register_shutdown_function(function () use ($S) {
+        $e = error_get_last();
+        if ($e && in_array($e['type'], [E_ERROR, E_CORE_ERROR, E_COMPILE_ERROR], true)) {
+            $st = atl_status();
+            $st['lastError'] = ['at' => date('Y-m-d H:i'), 'ts' => time(), 'msg' => 'Laptop upload: the server stopped while reading (' . $e['message'] . ') at ' . ($S['phase'] ?? '') . ' ' . ($S['sheet'] ?? '') . '.'];
+            atl_save_status($st);
+        }
+    });
     try {
+        if (!isset($S['tags'])) {    // a list sent before tag prefixes were looked for: start its reading again
+            $S = atl_scan_init($file, atl_keys()) + ['mb' => $S['mb'] ?? '?', 't0' => $S['t0'] ?? microtime(true)];
+        }
         $S['keys'] = array_map(fn () => true, $S['keys']);
         $S['found'] = array_map(fn () => true, $S['found']);
         $S['idx'] = $S['idx'] ?: [];
@@ -541,7 +573,7 @@ function atl_upload_step(): array
             $step = $S['phase'] === 'strings' ? 'texts' : 'sheet ' . ($S['sheet'] + 1) . ' of ' . count($S['sheets']);
             return ['ok' => true, 'more' => true, 'at' => $step, 'rows' => $S['rows']];
         }
-        $n = atl_apply_found(['found' => $S['found'], 'rows' => $S['rows']], 'Laptop download, ' . $S['mb'] . ' MB', (float) $S['t0']);
+        $n = atl_apply_found(['found' => $S['found'], 'rows' => $S['rows'], 'tags' => $S['tags'] ?? ''], 'Laptop download, ' . $S['mb'] . ' MB', (float) $S['t0']);
         @unlink($file);
         @unlink($dir . '/scan.json');
         return ['ok' => true, 'more' => false, 'rows' => $S['rows']] + $n;
