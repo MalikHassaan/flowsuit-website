@@ -57,7 +57,7 @@
     var err = st.lastError && (!st.at || st.lastError.at > st.at)
       ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>The last check failed (" + esc(st.lastError.at) + ").</b> " + esc(st.lastError.msg) + " Supplier statuses were left as they were.</div>" : "";
     var run = st.running ? "<p><b>A check is running on the server now.</b> It takes a few minutes; this page updates by itself.</p>" : "";
-    var btn = st.admin ? "<button class=\"btn\" id=\"fsAtlNow\"" + (st.running ? " disabled" : "") + ">Check now</button> " : "";
+    var btn = st.admin && !st.laptop ? "<button class=\"btn\" id=\"fsAtlNow\"" + (st.running ? " disabled" : "") + ">Check now</button> " : "";
     var lap = st.admin ? "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Laptop download</b> " +
       (st.laptop ? "(set up; making a new script switches the old one off). " : "(not set up). ") +
       "FBR turns the hosting server away, so a laptop in Pakistan downloads the list once a day, the first time it is used, and sends it here. " +

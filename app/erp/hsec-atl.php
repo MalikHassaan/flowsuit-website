@@ -39,119 +39,187 @@ function atl_key(string $s): string
     return '';
 }
 
-// Reads a zip member as a stream in chunks and calls $fn for each chunk (with a small overlap so no match is cut).
-function atl_stream(string $file, string $member, callable $fn): void
+// Reads a zip member (or, with $member '', the plain file) from decompressed byte $off, in chunks that always end
+// just before the last $mark (so no record is ever cut in two), and calls $fn on each. Stops after $deadline once a
+// chunk is done and returns ['off' => where to go on from, 'eof' => true when the whole member was read].
+function atl_stream(string $file, string $member, int $off, string $mark, callable $fn, float $deadline = INF): array
 {
-    $h = @fopen('zip://' . $file . '#' . $member, 'rb');
+    $h = @fopen($member === '' ? $file : 'zip://' . $file . '#' . $member, 'rb');
     if (!$h) {
-        throw new RuntimeException('The ATL file could not be opened (' . $member . ').');
+        throw new RuntimeException('The ATL file could not be opened (' . ($member ?: 'file') . ').');
+    }
+    if ($off > 0) {
+        if ($member === '') {
+            fseek($h, $off);
+        } else {
+            for ($left = $off; $left > 0 && !feof($h);) {
+                $x = fread($h, min($left, 8 << 20));
+                if ($x === false || $x === '') {
+                    break;
+                }
+                $left -= strlen($x);
+            }
+        }
     }
     $tail = '';
-    while (!feof($h)) {
-        $chunk = fread($h, 4 << 20);
-        if ($chunk === false) {
-            break;
+    while (true) {
+        $chunk = feof($h) ? '' : fread($h, 4 << 20);
+        $end = feof($h) || $chunk === false;
+        $buf = $tail . ($chunk ?: '');
+        if ($end) {
+            if ($buf !== '') {
+                $fn($buf);
+            }
+            fclose($h);
+            return ['off' => $off + strlen($buf), 'eof' => true];
         }
-        $buf = $tail . $chunk;
-        $cut = strrpos($buf, '<');
-        if ($cut === false || feof($h)) {
-            $cut = strlen($buf);
+        $cut = strrpos($buf, $mark);
+        if (!$cut) {
+            $tail = $buf;            // no whole record yet: read more
+            continue;
         }
         $fn(substr($buf, 0, $cut));
+        $off += $cut;
         $tail = substr($buf, $cut);
+        if (microtime(true) > $deadline) {
+            fclose($h);
+            return ['off' => $off, 'eof' => false];
+        }
     }
-    if ($tail !== '') {
-        $fn($tail);
-    }
-    fclose($h);
 }
 
-// $keys: key => true for the NTNs / CNICs we look for. Returns ['found' => key => true, 'rows' => NTN cells read].
-function atl_scan(string $file, array $keys): array
+// A fresh scan of $file for $keys (key => true for the NTNs / CNICs we look for). Scanned in steps by atl_scan_step.
+function atl_scan_init(string $file, array $keys): array
 {
-    $found = [];
-    $rows = 0;
-    $head = file_get_contents($file, false, null, 0, 4);
-    if ($head !== "PK\x03\x04") {
-        // A plain CSV / text export: NTN is the second column.
-        $h = fopen($file, 'rb');
-        while (($r = fgetcsv($h, 0, ',', '"', '')) !== false) {
-            $k = atl_key((string) ($r[1] ?? ''));
-            if ($k === '') {
-                continue;
-            }
-            $rows++;
-            if (isset($keys[$k])) {
-                $found[$k] = true;
-            }
-        }
-        fclose($h);
-        return ['found' => $found, 'rows' => $rows];
+    $S = ['keys' => $keys, 'phase' => 'csv', 'sheets' => [], 'sheet' => 0, 'off' => 0, 'si' => 0, 'sst' => null, 'idx' => [], 'rows' => 0, 'found' => []];
+    if (file_get_contents($file, false, null, 0, 4) !== "PK\x03\x04") {
+        return $S;                   // a plain CSV / text export: NTN is the second column
     }
     $zip = new ZipArchive();
     if ($zip->open($file) !== true) {
         throw new RuntimeException('The ATL file is not a readable Excel file.');
     }
-    $sheets = [];
-    $hasShared = false;
+    $shared = false;
     for ($i = 0; $i < $zip->numFiles; $i++) {
         $n = (string) $zip->getNameIndex($i);
         if (preg_match('#^xl/worksheets/sheet\d+\.xml$#', $n)) {
-            $sheets[] = $n;
+            $S['sheets'][] = $n;
         } elseif ($n === 'xl/sharedStrings.xml') {
-            $hasShared = true;
+            $shared = true;
         }
     }
     $zip->close();
-    natsort($sheets);
-    if (!$sheets) {
+    natsort($S['sheets']);
+    $S['sheets'] = array_values($S['sheets']);
+    if (!$S['sheets']) {
         throw new RuntimeException('The ATL file has no sheets.');
     }
+    $S['phase'] = $shared ? 'strings' : 'sheets';
+    return $S;
+}
+
+// Scans on until done or past $deadline. Returns true when the whole file has been read.
+function atl_scan_step(string $file, array &$S, float $deadline = INF): bool
+{
+    $keys = $S['keys'];
+    if ($S['phase'] === 'csv') {
+        $r = atl_stream($file, '', $S['off'], "\n", function (string $c) use (&$S, $keys) {
+            foreach (explode("\n", $c) as $line) {
+                $k = atl_key((string) (str_getcsv($line, ',', '"', '')[1] ?? ''));
+                if ($k !== '') {
+                    $S['rows']++;
+                    if (isset($keys[$k])) {
+                        $S['found'][$k] = true;
+                    }
+                }
+            }
+        }, $deadline);
+        $S['off'] = $r['off'];
+        if ($r['eof']) {
+            $S['phase'] = 'done';
+        }
+        return $r['eof'];
+    }
     // 1. Shared strings: the position of every string that is one of our keys.
-    $idx = [];
-    if ($hasShared) {
-        $si = 0;
-        atl_stream($file, 'xl/sharedStrings.xml', function (string $c) use (&$si, &$idx, $keys) {
-            if (!preg_match_all('#<si>(?:<t[^>]*>([^<]*)</t>|(.*?)</si>)#s', $c, $m)) {
+    if ($S['phase'] === 'strings') {
+        $r = atl_stream($file, 'xl/sharedStrings.xml', $S['off'], '<si', function (string $c) use (&$S, $keys) {
+            if ($S['sst'] === null && preg_match('#<sst[^>]*\buniqueCount="(\d+)"#', $c, $m)) {
+                $S['sst'] = (int) $m[1];
+            }
+            if (!preg_match_all('#<si(?:\s[^>]*)?(?:/>|>(.*?)</si>)#s', $c, $m)) {
                 return;
             }
-            foreach ($m[1] as $j => $t) {
-                if ($t === '' && $m[2][$j] !== '') {
-                    $t = strip_tags($m[2][$j]);
+            foreach ($m[1] as $t) {
+                if ($t !== '' && strlen($t) < 80) {
+                    $k = atl_key(strip_tags($t));
+                    if ($k !== '' && isset($keys[$k])) {
+                        $S['idx'][$S['si']] = $k;
+                    }
                 }
-                $k = atl_key($t);
-                if ($k !== '' && isset($keys[$k])) {
-                    $idx[$si] = $k;
-                }
-                $si++;
+                $S['si']++;
             }
-        });
+        }, $deadline);
+        $S['off'] = $r['off'];
+        if (!$r['eof']) {
+            return false;
+        }
+        if ($S['sst'] !== null && $S['si'] !== $S['sst']) {
+            throw new RuntimeException('The ATL file was not read correctly (' . $S['si'] . ' of ' . $S['sst'] . ' texts). Suppliers were not changed.');
+        }
+        $S['phase'] = 'sheets';
+        $S['off'] = 0;
+        if (microtime(true) > $deadline) {
+            return false;
+        }
     }
     // 2. The NTN column (B) of every sheet: a shared-string index, a number or an inline string.
-    foreach ($sheets as $s) {
-        atl_stream($file, $s, function (string $c) use (&$rows, &$found, $idx, $keys) {
+    while ($S['phase'] === 'sheets') {
+        $r = atl_stream($file, $S['sheets'][$S['sheet']], $S['off'], '<row', function (string $c) use (&$S, $keys) {
             if (!preg_match_all('#<c r="B\d+"([^>]*)>(?:<v>([^<]*)</v>|<is><t[^>]*>([^<]*)</t>)#', $c, $m)) {
                 return;
             }
             foreach ($m[1] as $j => $attr) {
                 if ($m[2][$j] !== '' && str_contains($attr, 't="s"')) {
-                    $rows++;
-                    $k = $idx[(int) $m[2][$j]] ?? null;
+                    $S['rows']++;
+                    $k = $S['idx'][(int) $m[2][$j]] ?? null;
                 } else {
                     $k = atl_key($m[2][$j] !== '' ? $m[2][$j] : $m[3][$j]);
                     if ($k === '') {
                         continue;
                     }
-                    $rows++;
+                    $S['rows']++;
                     $k = isset($keys[$k]) ? $k : null;
                 }
                 if ($k !== null) {
-                    $found[$k] = true;
+                    $S['found'][$k] = true;
                 }
             }
-        });
+        }, $deadline);
+        $S['off'] = $r['off'];
+        if (!$r['eof']) {
+            return false;
+        }
+        $S['rows'] = max(0, $S['rows'] - 1);   // the sheet's heading row "NTN"
+        $S['sheet']++;
+        $S['off'] = 0;
+        if ($S['sheet'] >= count($S['sheets'])) {
+            $S['phase'] = 'done';
+            return true;
+        }
+        if (microtime(true) > $deadline) {
+            return false;
+        }
     }
-    return ['found' => $found, 'rows' => max(0, $rows - count($sheets))];   // each sheet's heading row "NTN"
+    return $S['phase'] === 'done';
+}
+
+// The whole scan in one go. Returns ['found' => key => true, 'rows' => NTNs read].
+function atl_scan(string $file, array $keys): array
+{
+    $S = atl_scan_init($file, $keys);
+    while (!atl_scan_step($file, $S)) {
+    }
+    return ['found' => $S['found'], 'rows' => $S['rows']];
 }
 
 // Every supplier (all companies), with the key its NTN field gives.
@@ -182,18 +250,28 @@ function atl_save_status(array $st): void
 }
 
 // Applies a scanned list to the suppliers. Returns the counts shown to people.
-function atl_apply(string $file, string $source): array
+function atl_keys(): array
 {
-    $db = hsec_db();
-    $sup = atl_suppliers($db);
     $keys = [];
-    foreach ($sup as $s) {
+    foreach (atl_suppliers(hsec_db()) as $s) {
         if ($s['key'] !== '') {
             $keys[$s['key']] = true;
         }
     }
+    return $keys;
+}
+
+function atl_apply(string $file, string $source): array
+{
     $t0 = microtime(true);
-    $scan = atl_scan($file, $keys);
+    return atl_apply_found(atl_scan($file, atl_keys()), $source, $t0);
+}
+
+// Sets every supplier's Filer answer from a finished scan.
+function atl_apply_found(array $scan, string $source, float $t0): array
+{
+    $db = hsec_db();
+    $sup = atl_suppliers($db);
     if ($scan['rows'] < ATL_MIN_ROWS) {
         throw new RuntimeException('The downloaded file has only ' . number_format($scan['rows']) . ' NTNs, so it is not the full ATL. Suppliers were not changed.');
     }
@@ -300,8 +378,8 @@ function atl_run(string $why): array
 function atl_due(): bool
 {
     $st = atl_status();
-    // Once the laptop sends the list, the server stops trying FBR itself unless the laptop has missed two days.
-    if (str_starts_with((string) ($st['source'] ?? ''), 'Laptop') && time() - (strtotime((string) ($st['at'] ?? '')) ?: 0) < 48 * 3600) {
+    // FBR turns the hosting server away, so once a laptop script is set up the server never tries FBR by itself.
+    if (erp_setting('atl_key') !== null) {
         return false;
     }
     $last = max(strtotime((string) ($st['at'] ?? '')) ?: 0, strtotime((string) ($st['lastError']['at'] ?? '')) ?: 0,
@@ -380,6 +458,9 @@ function atl_upload(): void
         $u = strtolower(substr(trim($v), -1));
         return $u === 'g' ? $n << 30 : ($u === 'm' ? $n << 20 : ($u === 'k' ? $n << 10 : $n));
     };
+    if (isset($_GET['step'])) {
+        atl_upload_step();
+    }
     if (isset($_GET['info'])) {
         $lim = min(array_filter([$bytes((string) ini_get('post_max_size')), 32 << 20]));
         taj_json(['ok' => true, 'chunk' => max(1 << 20, min(16 << 20, $lim - (256 << 10)))]);
@@ -417,44 +498,60 @@ function atl_upload(): void
     if ($n + 1 < $of) {
         taj_json(['ok' => true, 'have' => $n + 1]);
     }
-    // Last piece: answer the laptop, then check and apply the list.
+    // Last piece: the list is read in steps of a few seconds, each its own request (?step=1), so no server time
+    // limit can stop it half way. The laptop calls ?step=1 until it answers done.
     @unlink($cnt);
+    rename($part, $dir . '/atl.upload');
+    $S = atl_scan_init($dir . '/atl.upload', atl_keys());
+    $S['mb'] = number_format(filesize($dir . '/atl.upload') / 1048576, 0);
+    $S['t0'] = microtime(true);
+    file_put_contents($dir . '/scan.json', json_encode($S));
+    taj_json(['ok' => true, 'done' => true, 'mb' => $S['mb']]);
+}
+
+// One step of reading an uploaded list (see atl_upload). Answers {more: true} until done, then the counts.
+function atl_upload_step(): void
+{
+    $dir = atl_dir();
     $file = $dir . '/atl.upload';
-    rename($part, $file);
-    touch($dir . '/started');
-    $mb = number_format(filesize($file) / 1048576, 0);
-    $body = json_encode(['ok' => true, 'done' => true, 'mb' => $mb]);
-    header('Content-Type: application/json; charset=utf-8');
-    header('Content-Length: ' . strlen($body));
-    header('Connection: close');
-    ignore_user_abort(true);
-    echo $body;
-    if (function_exists('fastcgi_finish_request')) {
-        fastcgi_finish_request();
-    } elseif (function_exists('litespeed_finish_request')) {
-        litespeed_finish_request();
-    } else {
-        @ob_end_flush();
-        flush();
+    $S = json_decode((string) @file_get_contents($dir . '/scan.json'), true);
+    if (!is_array($S) || !is_file($file)) {
+        taj_json(['error' => 'No uploaded list is waiting. Run the laptop script again.'], 409);
     }
-    @set_time_limit(0);
-    @ini_set('memory_limit', '256M');
     $lock = fopen($dir . '/run.lock', 'c');
-    if ($lock && flock($lock, LOCK_EX)) {
-        try {
-            atl_apply($file, 'Laptop download, ' . $mb . ' MB');
-        } catch (Throwable $ex) {
-            $st = atl_status();
-            $st['lastError'] = ['at' => date('Y-m-d H:i'), 'ts' => time(), 'msg' => $ex->getMessage()];
-            atl_save_status($st);
-            @file_put_contents(erp_data_dir() . '/erp-errors.log', '[' . date('Y-m-d H:i:s') . '] ATL upload ' . $ex->getMessage() . "\n", FILE_APPEND);
-        } finally {
-            flock($lock, LOCK_UN);
-            fclose($lock);
-        }
+    if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) {
+        taj_json(['ok' => true, 'more' => true, 'busy' => true]);
     }
-    @unlink($file);
-    exit;
+    @set_time_limit(120);
+    @ini_set('memory_limit', '256M');
+    touch($dir . '/started');
+    try {
+        $S['keys'] = array_map(fn () => true, $S['keys']);
+        $S['found'] = array_map(fn () => true, $S['found']);
+        $S['idx'] = $S['idx'] ?: [];
+        $done = atl_scan_step($file, $S, microtime(true) + 12);
+        if (!$done) {
+            file_put_contents($dir . '/scan.json.new', json_encode($S));
+            rename($dir . '/scan.json.new', $dir . '/scan.json');
+            $step = $S['phase'] === 'strings' ? 'texts' : 'sheet ' . ($S['sheet'] + 1) . ' of ' . count($S['sheets']);
+            taj_json(['ok' => true, 'more' => true, 'at' => $step, 'rows' => $S['rows']]);
+        }
+        $n = atl_apply_found(['found' => $S['found'], 'rows' => $S['rows']], 'Laptop download, ' . $S['mb'] . ' MB', (float) $S['t0']);
+        @unlink($file);
+        @unlink($dir . '/scan.json');
+        taj_json(['ok' => true, 'more' => false, 'rows' => $S['rows']] + $n);
+    } catch (Throwable $ex) {
+        @unlink($file);
+        @unlink($dir . '/scan.json');
+        $st = atl_status();
+        $st['lastError'] = ['at' => date('Y-m-d H:i'), 'ts' => time(), 'msg' => 'Laptop upload: ' . $ex->getMessage()];
+        atl_save_status($st);
+        @file_put_contents(erp_data_dir() . '/erp-errors.log', '[' . date('Y-m-d H:i:s') . '] ATL upload ' . $ex->getMessage() . "\n", FILE_APPEND);
+        taj_json(['error' => $ex->getMessage()]);
+    } finally {
+        flock($lock, LOCK_UN);
+        fclose($lock);
+    }
 }
 
 // The Windows script: downloads the ATL from FBR once a day, the first time the laptop is used (sign-in, unlock, or 9 AM) and sends it
@@ -548,8 +645,24 @@ try {
             if (-not $sent) { throw ('Sending piece ' + ($n + 1) + ' of ' + $of + ' failed: ' + $last) }
         }
     } finally { $fs.Close() }
+    if (-not $Run) { Write-Host ('Sent ' + [math]::Round($len / 1MB) + ' MB. FlowSuit is now reading the list...') }
+    $bad = 0
+    do {
+        try {
+            $res = Invoke-RestMethod -Method Post -Uri ($up + '?step=1') -Headers $h -UseBasicParsing -TimeoutSec 300
+            $bad = 0
+            if ($res.error) { throw ('FlowSuit could not use the list: ' + $res.error) }
+            if ($res.more -and -not $Run -and $res.at) { Write-Host ('  reading ' + $res.at + ' (' + $res.rows + ' NTNs so far)') }
+        } catch {
+            if ("$_" -like 'FlowSuit could not*') { throw }
+            $bad++
+            if ($bad -ge 5) { throw ('FlowSuit stopped answering while reading the list: ' + $_.Exception.Message) }
+            Start-Sleep -Seconds 15
+            $res = @{ more = $true }
+        }
+    } while ($res.more)
     Set-Content -Path $done -Value $today
-    Note ('OK: ' + [math]::Round($len / 1MB) + ' MB sent to FlowSuit in ' + $of + ' pieces. Results: HSEC > Payables > FBR ATL check.')
+    Note ('OK: ' + $res.rows + ' NTNs read. Suppliers: ' + $res.filer + ' filers, ' + $res.non + ' non-filers, ' + $res.none + ' without NTN, ' + $res.changed + ' changed.')
 } catch {
     Note ('FAILED: ' + $_.Exception.Message)
     if (-not $Run) { Read-Host 'Press Enter to close' }
