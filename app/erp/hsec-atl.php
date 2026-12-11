@@ -235,6 +235,37 @@ function atl_apply(string $file, string $source): array
     return $n;
 }
 
+// Downloads $url to $part. FBR's server turns some connections away (TLS errors), so a few ways are tried in turn:
+// the normal one, then IPv4 with TLS 1.2 and older ciphers allowed, then plain http. Certificates are always checked.
+function atl_download(string $url, string $part): void
+{
+    $tries = [
+        'normal' => [$url, []],
+        'IPv4 + TLS 1.2' => [$url, [CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4, CURLOPT_SSLVERSION => CURL_SSLVERSION_TLSv1_2,
+            CURLOPT_SSL_CIPHER_LIST => 'DEFAULT@SECLEVEL=1', CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1]],
+        'http' => [preg_replace('#^https://#i', 'http://', $url), [CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4, CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1]],
+    ];
+    $errs = [];
+    foreach ($tries as $name => [$u, $opt]) {
+        $out = fopen($part, 'wb');
+        $ch = curl_init($u);
+        curl_setopt_array($ch, $opt + [CURLOPT_FILE => $out, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 5,
+            CURLOPT_CONNECTTIMEOUT => 30, CURLOPT_TIMEOUT => 1800, CURLOPT_FAILONERROR => true,
+            CURLOPT_USERAGENT => 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36',
+            CURLOPT_HTTPHEADER => ['Accept: */*', 'Accept-Language: en-US,en;q=0.9']]);
+        $ok = curl_exec($ch);
+        $err = curl_error($ch);
+        $ip = (string) curl_getinfo($ch, CURLINFO_PRIMARY_IP);
+        curl_close($ch);
+        fclose($out);
+        if ($ok && filesize($part) > 0) {
+            return;
+        }
+        $errs[] = $name . ': ' . ($err ?: 'empty answer') . ($ip !== '' ? ' [' . $ip . ']' : '');
+    }
+    throw new RuntimeException('Could not download the ATL from FBR (' . implode('; ', $errs) . ').');
+}
+
 // Downloads the list from FBR (or the address saved in the ERP setting atl_url) and applies it.
 function atl_run(string $why): array
 {
@@ -248,18 +279,7 @@ function atl_run(string $why): array
     $url = erp_setting('atl_url') ?: ATL_URL;
     $part = $dir . '/atl.download';
     try {
-        $out = fopen($part, 'wb');
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [CURLOPT_FILE => $out, CURLOPT_FOLLOWLOCATION => true, CURLOPT_MAXREDIRS => 5,
-            CURLOPT_CONNECTTIMEOUT => 30, CURLOPT_TIMEOUT => 1800, CURLOPT_FAILONERROR => true,
-            CURLOPT_USERAGENT => 'Mozilla/5.0 (FlowSuit ERP; ATL check)']);
-        $ok = curl_exec($ch);
-        $err = curl_error($ch);
-        curl_close($ch);
-        fclose($out);
-        if (!$ok) {
-            throw new RuntimeException('Could not download the ATL from FBR: ' . ($err ?: 'no answer') . '.');
-        }
+        atl_download($url, $part);
         $n = atl_apply($part, 'FBR download, ' . number_format(filesize($part) / 1048576, 0) . ' MB (' . $why . ')');
         return ['ok' => true] + $n;
     } catch (Throwable $ex) {
