@@ -1,0 +1,108 @@
+// FBR Active Taxpayer List check (hassan, 2026-12-11). The server downloads the ATL from FBR once a day and sets each
+// supplier's "Active taxpayer (ATL)?" to Yes / No by its NTN or CNIC (hsec-atl.php). This add-on:
+//  * asks the server once per page whether a check is due (it then runs in the background on the server);
+//  * adds Payables › "FBR ATL check": when the list was last read, how many suppliers are filers / non-filers / have no
+//    NTN, each supplier's result and the withholding rate that now applies, and a "Check now" button for admins;
+//  * for people who can edit, re-saves a supplier whose stored WHT % no longer matches its filer status, so the
+//    supplier form shows the right rate (payments already work it out from the filer status when they are made).
+(function () {
+  /* global Store, MODS, special, TAB_HOME, render, whtFor */
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); };
+  var safe = function (f, d) { try { var v = f(); return v === undefined ? d : v; } catch (e) { return d; } };
+  var TAB = "atlcheck", B = window.FS_BRIDGE || {}, API = (B.api || "/erp/m/hsec/api") + "/atl";
+  var st = null, loading = false, poll = null;
+
+  function call(method, body) {
+    var o = { method: method, credentials: "same-origin", headers: { "X-CSRF-Token": B.csrf || "" } };
+    if (body) { o.headers["Content-Type"] = "application/json"; o.body = JSON.stringify(body); }
+    return fetch(API, o).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
+  }
+  function onTab() { return /(^#|\/)atlcheck\b/.test(location.hash) || !!document.querySelector("[data-fsatl]"); }
+  function load() {
+    if (loading) return; loading = true;
+    call("GET").then(function (j) {
+      loading = false; if (!j) return; st = j;
+      fixRates();
+      if (onTab()) safe(function () { render(); });
+      if (j.running && !poll) poll = setInterval(function () { load(); }, 15000);
+      if (!j.running && poll) { clearInterval(poll); poll = null; }
+    });
+  }
+
+  // Stored WHT % on suppliers whose filer status changed (editors only, a few at a time).
+  var fixing = false;
+  function fixRates() {
+    if (fixing || !B.edit || typeof whtFor !== "function" || !Store.data || !Store.data.vendors) return;
+    var todo = Store.data.vendors.filter(function (v) {
+      if (!v.atlChecked || !v.whtSec) return false;
+      var r = safe(function () { return whtFor(v); }, null);
+      return r !== null && r !== undefined && Math.abs((+v.whtPct || 0) - r) > 0.001;
+    }).slice(0, 50);
+    if (!todo.length) return;
+    fixing = true;
+    var go = function (i) {
+      if (i >= todo.length) { fixing = false; return; }
+      var v = Object.assign({}, todo[i]); v.whtPct = whtFor(v);
+      Promise.resolve(safe(function () { return Store.save("vendors", v); }, null)).catch(function () {}).then(function () { go(i + 1); });
+    };
+    go(0);
+  }
+
+  function view() {
+    if (!st) { load(); return "<div class=\"panel empty\" data-fsatl>Reading the last FBR ATL check…</div>"; }
+    var c = st.counts || {}, card = function (l, v, cls) { return "<div class=\"kpi" + (cls ? " " + cls : "") + "\"><span>" + l + "</span><b>" + v + "</b></div>"; };
+    var head = st.at
+      ? "<b>Last checked " + esc(st.at) + "</b> against " + Number(st.rows || 0).toLocaleString() + " NTNs on the FBR Active Taxpayer List (" + esc(st.source || "") + ")."
+      : "<b>Not checked yet.</b> The server downloads the list from FBR once a day.";
+    var err = st.lastError && (!st.at || st.lastError.at > st.at)
+      ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>The last check failed (" + esc(st.lastError.at) + ").</b> " + esc(st.lastError.msg) + " Supplier statuses were left as they were.</div>" : "";
+    var run = st.running ? "<p><b>A check is running on the server now.</b> It takes a few minutes; this page updates by itself.</p>" : "";
+    var btn = st.admin ? "<button class=\"btn\" id=\"fsAtlNow\"" + (st.running ? " disabled" : "") + ">Check now</button> " : "";
+    var rows = [], none = [], R = st.results || {}, V = {};
+    ((Store.data && Store.data.vendors) || []).forEach(function (v) { V[v.id] = v; });
+    Object.keys(R).forEach(function (id) {
+      var r = R[id], v = V[id] || {};
+      if (r.on === null) { none.push(esc(r.name || v.name || id)); return; }
+      var rate = v.whtSec ? safe(function () { return whtFor(v); }, null) : null;
+      rows.push([r.on ? 1 : 0, r.name || v.name || "", "<tr><td>" + esc(r.name || v.name || "") + "</td><td>" + esc(r.ntn) + "</td><td>" +
+        (r.on ? "<span style=\"color:#0f997b;font-weight:600\">Filer</span>" : "<span style=\"color:#c8202f;font-weight:600\">Non-filer</span>") + "</td><td>" + esc(v.whtSec || "") + "</td><td class=\"num\">" +
+        (rate === null || rate === undefined ? "" : rate + "%") + "</td></tr>"]);
+    });
+    rows.sort(function (a, b) { return a[0] - b[0] || String(a[1]).localeCompare(String(b[1])); });
+    var table = rows.length ? "<h3>Suppliers</h3><div class=\"panel tw\"><table><thead><tr><th>Supplier</th><th>NTN / CNIC</th><th>FBR ATL</th><th>WHT section</th><th class=\"num\">WHT rate now</th></tr></thead><tbody>" +
+      rows.map(function (r) { return r[2]; }).join("") + "</tbody></table></div>" : (st.results ? "" : "<p class=\"muted\">Supplier lines are shown to people who can edit HSEC.</p>");
+    var miss = none.length ? "<div class=\"panel\" style=\"border-left:4px solid #d08a00;padding:10px 14px;margin:10px 0\"><b>" + none.length + " suppliers have no NTN or CNIC</b>, so they cannot be checked and keep their current status: " + none.join(", ") + ". Add the NTN on the supplier.</div>" : "";
+    return "<div data-fsatl>" + "<p>" + head + "</p>" + err + run +
+      (st.at ? "<div class=\"kpis\">" + card("Filers (on the ATL)", c.filer || 0) + card("Non-filers", c.non || 0, c.non ? "warn" : "") + card("No NTN", c.none || 0, c.none ? "warn" : "") + card("Changed at the last check", c.changed || 0) + "</div>" : "") +
+      miss + table + "<p>" + btn + "</p>" +
+      "<p class=\"muted\">A supplier not found on the list is set to Non-filer, and its withholding rate becomes the section rate × the non-filer multiple in Setup › Tax rates. NTNs are matched on their first 7 digits; a CNIC on all 13.</p></div>";
+  }
+
+  document.addEventListener("click", function (e) {
+    var t = e.target && e.target.closest ? e.target.closest("#fsAtlNow") : null;
+    if (!t) return;
+    e.preventDefault(); e.stopPropagation(); t.disabled = true; t.textContent = "Starting…";
+    call("POST", { force: true }).then(function () { st = st || {}; st.running = true; safe(function () { render(); }); setTimeout(load, 3000); });
+  }, true);
+
+  var done = false;
+  function init() {
+    if (done) return true;
+    if (typeof MODS === "undefined" || typeof special !== "function" || typeof Store === "undefined") return false;
+    var M = MODS.e_ap || Object.keys(MODS).map(function (k) { return MODS[k]; }).find(function (m) { return m && Array.isArray(m.tabs) && m.tabs.some(function (t) { return t[0] === "vendors"; }); });
+    if (!M || !Array.isArray(M.tabs)) return false;
+    var home = Object.keys(MODS).find(function (k) { return MODS[k] === M; });
+    if (!M.tabs.some(function (t) { return t[0] === TAB; })) {
+      var at = M.tabs.findIndex(function (t) { return t[0] === "vendors"; });
+      M.tabs.splice(at >= 0 ? at + 1 : M.tabs.length, 0, [TAB, "FBR ATL check"]);
+    }
+    if (typeof TAB_HOME !== "undefined") TAB_HOME[TAB] = home;
+    var old = special;
+    special = function (tab) { return tab === TAB ? safe(view, "<div class=\"panel empty\">Could not show the ATL check.</div>") : old.apply(this, arguments); };
+    done = true;
+    // Starts the daily check on the server when it is due (the server ignores this otherwise), then reads the result.
+    call("POST", {}).then(function () { setTimeout(load, 2000); });
+    return true;
+  }
+  if (!safe(init, false)) { var n = 0, t = setInterval(function () { if (safe(init, false) || ++n > 1200) clearInterval(t); }, 250); }
+})();
