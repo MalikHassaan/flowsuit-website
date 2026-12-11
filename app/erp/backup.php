@@ -85,6 +85,10 @@ function erp_backup_send(): void
     if (is_file($dir . '/stats.sqlite')) {
         $zip->addFile($dir . '/stats.sqlite', 'stats.sqlite');
     }
+    // FBR ATL check: the last result per supplier (the 350 MB FBR list itself is never kept; it comes again each day).
+    if (is_file($dir . '/atl/status.json')) {
+        $zip->addFile($dir . '/atl/status.json', 'atl/status.json');
+    }
     // The website itself, as it runs on the server (hassan, 2026-10-27): the web root and the app folder beside it.
     // Secrets live outside both (~/flowsuit-secrets.php) and are never included.
     $site = ['website/public_html' => defined('WEB_ROOT') ? WEB_ROOT : null, 'website/app' => realpath(__DIR__ . '/..')];
@@ -114,7 +118,7 @@ function erp_backup_send(): void
         erp_backup_set('backup_unlocked', erp_now());
     }
     $zip->addFromString('README.txt', "FlowSuit ERP backup made " . erp_now() . " (Asia/Karachi).\r\n"
-        . "erp.sqlite = users, access, reports and TAJ records. modules = TAJ dashboard file. taj-assets = saved TAJ exports. chat-files = files sent in the staff chat. att-photos = check-in selfies. signatures = HSEC voucher signatures. hsec-att = supporting documents attached to HSEC vouchers and records. stats.sqlite = website visitor numbers. website = the website's files as they run on the server.\r\n"
+        . "erp.sqlite = users, access, reports and TAJ records. modules = TAJ dashboard file. taj-assets = saved TAJ exports. chat-files = files sent in the staff chat. att-photos = check-in selfies. signatures = HSEC voucher signatures. hsec-att = supporting documents attached to HSEC vouchers and records. stats.sqlite = website visitor numbers. atl/status.json = last FBR ATL check (filer / non-filer per supplier). website = the website's files as they run on the server.\r\n"
         . ($locked ? "The files are locked with your backup password (AES-256). Open this .zip with 7-Zip (7-zip.org); Windows' own zip viewer cannot open AES-locked files.\r\n" : "")
         . "To restore, send this file to whoever looks after the website.\r\n");
     $zip->close();
