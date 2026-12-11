@@ -487,7 +487,19 @@ if (-not $Run) {
         $trg += New-CimInstance -CimClass $cls -Property @{ StateChange = 8 } -ClientOnly
     } catch { }
     $set = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 15) -ExecutionTimeLimit (New-TimeSpan -Hours 2)
-    Register-ScheduledTask -TaskName 'FlowSuit FBR ATL' -Description 'Downloads the FBR ATL and sends it to FlowSuit HSEC, once a day when the laptop is first used' -Action $act -Trigger $trg -Settings $set -Force | Out-Null
+    # Sign-in and unlock triggers need administrator rights; without them the task keeps the 9:00 AM time and a
+    # shortcut in the Startup folder runs it at every sign-in.
+    try {
+        Register-ScheduledTask -TaskName 'FlowSuit FBR ATL' -Description 'Downloads the FBR ATL and sends it to FlowSuit HSEC, once a day when the laptop is first used' -Action $act -Trigger $trg -Settings $set -Force -ErrorAction Stop | Out-Null
+    } catch {
+        Register-ScheduledTask -TaskName 'FlowSuit FBR ATL' -Description 'Downloads the FBR ATL and sends it to FlowSuit HSEC, once a day when the laptop is first used' -Action $act -Trigger (New-ScheduledTaskTrigger -Daily -At '9:00 AM') -Settings $set -Force | Out-Null
+        $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'FlowSuit FBR ATL.lnk'
+        $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
+        $sc.TargetPath = 'powershell.exe'
+        $sc.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $me + '" -Run'
+        $sc.WindowStyle = 7
+        $sc.Save()
+    }
     Write-Host 'Daily ATL check is set up (task "FlowSuit FBR ATL"): once a day, the first time the laptop is used. Running it now; the download is about 350 MB...'
 }
 
