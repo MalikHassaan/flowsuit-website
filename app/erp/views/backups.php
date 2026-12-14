@@ -23,7 +23,7 @@
 </section>
 <section class="panel">
   <h2>Back up to your laptop and Google Drive once a day</h2>
-  <p class="muted">A small script on your laptop fetches the backup once a day, the first time the laptop is used (sign-in, unlock or 9:00 AM), keeps the last 30 on the laptop and copies each one to Google Drive (last 14 kept there). <?= $hasKey ? 'A script already exists; making a new one switches the old one off.' : '' ?></p>
+  <p class="muted">A small script on your laptop fetches the backup once a day, the first time the laptop is used (it checks every 30 minutes while the laptop is on), keeps the last 30 on the laptop and copies each one to Google Drive (last 14 kept there). <?= $hasKey ? 'A script already exists; making a new one switches the old one off.' : '' ?></p>
   <form method="post" class="form backup-form">
     <?= erp_csrf_field() ?>
     <input type="hidden" name="action" value="script">

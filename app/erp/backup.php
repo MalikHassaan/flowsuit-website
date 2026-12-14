@@ -194,18 +194,21 @@ if (-not $Run) {
     $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $me + '" -Run')
     # Runs at sign-in and when the laptop is unlocked or woken, plus a daily time as a fallback; the script itself
     # does the work only once per day.
-    $trg = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME), (New-ScheduledTaskTrigger -Daily -At '9:00 AM'))
+    # Every 30 minutes while the laptop is on (hassan 2026-12-14: the 9:00 AM-only task never ran); the script itself
+    # works only once a day, so in practice it runs soon after the laptop is first used each day.
+    $every = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 30) -RepetitionDuration (New-TimeSpan -Days 3650)
+    $trg = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME), $every)
     try {
         $cls = Get-CimClass -Namespace 'Root/Microsoft/Windows/TaskScheduler' -ClassName 'MSFT_TaskSessionStateChangeTrigger'
         $trg += New-CimInstance -CimClass $cls -Property @{ StateChange = 8 } -ClientOnly
     } catch { }
     $set = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -RestartCount 6 -RestartInterval (New-TimeSpan -Minutes 10) -ExecutionTimeLimit (New-TimeSpan -Hours 2)
-    # Sign-in and unlock triggers need administrator rights; without them the task keeps the 9:00 AM time and a
+    # Sign-in and unlock triggers need administrator rights; without them the task keeps the 30-minute check and a
     # shortcut in the Startup folder runs it at every sign-in.
     try {
         Register-ScheduledTask -TaskName 'FlowSuit backup' -Description 'FlowSuit ERP and website backup, once a day when the laptop is first used' -Action $act -Trigger $trg -Settings $set -Force -ErrorAction Stop | Out-Null
     } catch {
-        Register-ScheduledTask -TaskName 'FlowSuit backup' -Description 'FlowSuit ERP and website backup, once a day when the laptop is first used' -Action $act -Trigger (New-ScheduledTaskTrigger -Daily -At '9:00 AM') -Settings $set -Force | Out-Null
+        Register-ScheduledTask -TaskName 'FlowSuit backup' -Description 'FlowSuit ERP and website backup, once a day when the laptop is first used' -Action $act -Trigger $every -Settings $set -Force | Out-Null
         $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'FlowSuit backup.lnk'
         $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
         $sc.TargetPath = 'powershell.exe'
