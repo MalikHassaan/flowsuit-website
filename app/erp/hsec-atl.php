@@ -217,15 +217,35 @@ function atl_scan_step(string $file, array &$S, float $deadline = INF): bool
     while ($S['phase'] === 'sheets') {
         $p = preg_quote($S['pw'] ?? '', '#');
         $r = atl_stream($file, $S['sheets'][$S['sheet']], $S['off'], '<' . ($S['pw'] ?? '') . 'row', function (string $c) use (&$S, $keys, $p) {
-            if (!preg_match_all('#<' . $p . 'c r="B\d+"([^>]*)>(?:<' . $p . 'v>([^<]*)</' . $p . 'v>|<' . $p . 'is><' . $p . 't[^>]*>([^<]*)</' . $p . 't>)#', $c, $m)) {
-                return;
+            // Excel writes each cell's address (r="B5"). FBR's own file does not, and may put t= before r=, so without
+            // addresses the second cell of each row is the NTN.
+            $cells = [];
+            if (str_contains($c, ' r="B')) {
+                preg_match_all('#<' . $p . 'c\b([^>]*\br="B\d+"[^>]*)>(?:<' . $p . 'v>([^<]*)</' . $p . 'v>|<' . $p . 'is><' . $p . 't[^>]*>([^<]*)</' . $p . 't>)#', $c, $m, PREG_SET_ORDER);
+                foreach ($m as $x) {
+                    $cells[] = [$x[1], ($x[2] ?? '') !== '' ? $x[2] : ($x[3] ?? ''), ($x[2] ?? '') !== ''];
+                }
+            } else {
+                preg_match_all('#<' . $p . 'row\b[^>]*>(.*?)</' . $p . 'row>#s', $c, $rows);
+                foreach ($rows[1] as $row) {
+                    if (!preg_match_all('#<' . $p . 'c\b([^>]*?)(?:/>|>(.*?)</' . $p . 'c>)#s', $row, $m, PREG_SET_ORDER) || !isset($m[1])) {
+                        continue;
+                    }
+                    $attr = $m[1][1];
+                    $in = $m[1][2] ?? '';
+                    if (preg_match('#<' . $p . 'v>([^<]*)</' . $p . 'v>#', $in, $v)) {
+                        $cells[] = [$attr, $v[1], true];
+                    } elseif (preg_match('#<' . $p . 't[^>]*>([^<]*)</' . $p . 't>#', $in, $v)) {
+                        $cells[] = [$attr, $v[1], false];
+                    }
+                }
             }
-            foreach ($m[1] as $j => $attr) {
-                if ($m[2][$j] !== '' && str_contains($attr, 't="s"')) {
+            foreach ($cells as [$attr, $val, $isV]) {
+                if ($isV && str_contains($attr, 't="s"')) {
                     $S['rows']++;
-                    $k = $S['idx'][(int) $m[2][$j]] ?? null;
+                    $k = $S['idx'][(int) $val] ?? null;
                 } else {
-                    $k = atl_key($m[2][$j] !== '' ? $m[2][$j] : $m[3][$j]);
+                    $k = atl_key(html_entity_decode($val, ENT_QUOTES | ENT_XML1));
                     if ($k === '') {
                         continue;
                     }
@@ -241,7 +261,9 @@ function atl_scan_step(string $file, array &$S, float $deadline = INF): bool
         if (!$r['eof']) {
             return false;
         }
-        $S['rows'] = max(0, $S['rows'] - 1);   // the sheet's heading row "NTN"
+        if (!empty($S['idx']) || ($S['size']['xl/sharedStrings.xml'] ?? 0) > 0) {
+            $S['rows'] = max(0, $S['rows'] - 1);   // the sheet's heading row "NTN" (a text, so only counted when shared)
+        }
         $S['sheet']++;
         $S['off'] = 0;
         if ($S['sheet'] >= count($S['sheets'])) {
