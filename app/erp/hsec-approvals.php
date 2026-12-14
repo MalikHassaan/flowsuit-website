@@ -529,6 +529,7 @@ const HSEC_ADDONS = [
     'hsec-deptopt.js',
     'hsec-gantt.js',
     'hsec-homecp.js',
+    'hsec-look.js',
 ];
 
 function hsec_addons_ver(): string
