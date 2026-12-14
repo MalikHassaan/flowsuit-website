@@ -458,10 +458,22 @@ function hsec_qb_hints(array $qbNames, array $posting, array $txns): array
         }
         return '';
     };
-    $best = function (array $w, ?string $only = null) use ($posting, $words): string {
+    // Accrued, prepaid, unearned and suspense accounts only when the QuickBooks name says so (hassan's file: "Building
+    // Rent" went to Accrued rent, "Insurance Expenses" to Prepaid insurance); an expense-looking name only to expense
+    // and cost accounts (codes 5-8).
+    $hold = '/accrued|prepaid|unearned|suspense|deposit|clearing|in transit/i';
+    $leafNow = '';
+    $best = function (array $w, ?string $only = null) use ($posting, $words, $hold, &$leafNow): string {
         $top = ''; $score = 0.0;
+        $isExp = (bool) preg_match('/expen|\bexp\b|charges|\bcost\b|fee\b|rent\b/i', $leafNow);
         foreach ($posting as $id => $a) {
             if ($only !== null && !preg_match($only, $a['name'])) {
+                continue;
+            }
+            if (preg_match($hold, $a['name'], $hm) && stripos($leafNow, $hm[0]) === false) {
+                continue;
+            }
+            if ($isExp && $only === null && !preg_match('/^[5-8]/', $a['code'])) {
                 continue;
             }
             $aw = $words($a['name']);
@@ -476,6 +488,43 @@ function hsec_qb_hints(array $qbNames, array $posting, array $txns): array
         }
         return $score >= 0.5 || ($only !== null && $top !== '') ? $top : '';
     };
+    $pick = function (string $re, string $codes = '', string $not = '') use ($posting): string {
+        foreach ($posting as $id => $a) {
+            if (preg_match($re, $a['name']) && ($codes === '' || preg_match('/^[' . $codes . ']/', $a['code'])) && ($not === '' || !preg_match($not, $a['name']))) {
+                return (string) $id;
+            }
+        }
+        return '';
+    };
+    // Names that need a fixed kind of account, checked before the bank and name rules: [QB name, HSEC account name,
+    // code digits, HSEC name to avoid, why].
+    $rules = [
+        ['/\bfatr\b|trust receipt/i', '/fatr|trust receipt/i', '2', '', 'FATR loan'],
+        ['/interest|mark-?up/i', '/mark-?up|interest|finance cost/i', '8', '', 'mark-up / finance cost'],
+        ['/income tax.*payable|wht.*payable|tax.*withh/i', '/income tax.*(withh|payable)|withh.*payable/i', '2', '/sales tax/i', 'income tax withheld payable'],
+        ['/\bclp\b|clearing|customs|port charges|ex.?bond|\blc\b.*insurance/i', '/customs|clearing/i', '5', '/landed/i', 'import clearing (project cost)'],
+        ['/\blc\b.*(charges|commission|opening)|commission/i', '/commission/i', '58', '', 'LC / bank commission'],
+        ['/\blc\b.*(equipment|cost)|cost of imports|\bcif\b/i', '/import/i', '5', '', 'imported equipment (project cost)'],
+        ['/bank charges|\bfed\b/i', '/bank charges/i', '8', '', 'bank charges'],
+        ['/loading|offloading|unloading|freight|cartage|carriage|transport/i', '/freight|delivery|carriage/i', '5', '', 'freight / delivery to site (project cost)'],
+        ['/car rent|vehicle rent|hotel|tour|travel/i', '/travel/i', '6', '', 'travelling'],
+        ['/rent/i', '/rent/i', '6', '/accrued|car|vehicle/i', 'rent expense'],
+        ['/insurance/i', '/^insurance/i', '6', '', 'insurance expense'],
+        ['/insurance/i', '/insurance/i', '6', '/prepaid/i', 'insurance expense'],
+        ['/contract receipts|revenue|\bsales\b/i', '/lift|install|revenue|sales|contract/i', '4', '', 'revenue'],
+        ['/(bike|car|vehicle|motor).*(repair|mainten)|(repair|mainten).*(bike|car|vehicle)/i', '/vehicle/i', '6', '/fuel/i', 'vehicle repairs'],
+        ['/laptop|computer|printer\b/i', '/computer|it equipment/i', '1', '/depreciation/i', 'IT equipment (fixed asset)'],
+        ['/consult|legal|professional|audit/i', '/legal|professional/i', '6', '', 'legal and professional'],
+        ['/lift.*(repair|mainten|maintin)/i', '/mainten|amc|repair/i', '5', '/unearned/i', 'lift maintenance cost (AMC)'],
+        ['/installation/i', '/installation/i', '5', '', 'installation cost'],
+        ['/mainten|maintin|repair/i', '/repair|mainten/i', '6', '/unearned|vehicle/i', 'repairs and maintenance'],
+        ['/electric/i', '/electric/i', '6', '', 'electricity'],
+    ];
+    $ents = [];
+    foreach (hsec_companies() as $code => $label) {
+        $ents[mb_strtolower((string) $code)] = (string) $code;
+        $ents[mb_strtolower(trim((string) preg_replace('/\s*\(.*$/', '', $label)))] = (string) $code;
+    }
     $names = function (string $coll): array {
         $out = [];
         foreach (hsec_db()->query("SELECT data FROM hsec_docs WHERE coll = " . hsec_db()->quote($coll) . " AND data IS NOT NULL") as $r) {
@@ -504,7 +553,22 @@ function hsec_qb_hints(array $qbNames, array $posting, array $txns): array
         $low = mb_strtolower($leaf);
         $w = $words($leaf);
         $id = ''; $why = '';
-        if (isset($vendors[$low]) && $creditors !== '') {
+        $leafNow = $leaf;
+        $d0 = $side[$qb] ?? 0;
+        $ent = $ents[$low] ?? '';
+        $rule = null;
+        foreach ($rules as $r) {
+            if (preg_match($r[0], $leaf) && ($rid = $pick($r[1], $r[2], $r[3])) !== '') {
+                $rule = [$rid, $r[4]];
+                break;
+            }
+        }
+        $supplierish = '/contractor|carpenter|travels|traders?|enterprises?|motors?|printers?|services|solutions|engineering|works|hardware|logistics|agency|shipping|furniture|paints?|associates|\blaw\b|company|\bco\b/i';
+        if ($ent !== '' && ($id = $pick('/due (from|to)|inter-?company|current account/i', '12', '')) !== '') {
+            // a group company: its "Due from / Due to <company>" account
+            $id = $pick('/(due (from|to)|inter-?company|current account).*' . preg_quote($ent, '/') . '|' . preg_quote($ent, '/') . '.*(due|inter-?company|current account)/i', $d0 >= 0 ? '1' : '2', '') ?: $pick('/(due (from|to)|inter-?company|current account).*' . preg_quote($ent, '/') . '/i', '12', '') ?: $id;
+            $why = 'group company: due from / due to ' . $ent;
+        } elseif (isset($vendors[$low]) && $creditors !== '') {
             [$id, $why] = [$creditors, 'same name as an HSEC supplier'];
         } elseif (isset($staff[$low]) && $staffAdv !== '') {
             [$id, $why] = [$staffAdv, 'same name as an HSEC employee'];
@@ -512,7 +576,11 @@ function hsec_qb_hints(array $qbNames, array $posting, array $txns): array
             [$id, $why] = [$receivable, 'receivable'];
         } elseif (preg_match('/payable|creditor/i', $leaf) && ($id = $best($w, '/payable|creditor/i')) !== '') {
             $why = 'payable';
-        } elseif (preg_match('/\b(bank|hbl|mcb|ubl|abl|meezan|alfalah|askari|allied|faysal|habib|soneri|js)\b/i', $leaf) && ($id = $best($w, '/bank/i')) !== '') {
+        } elseif ($rule !== null) {
+            [$id, $why] = $rule;
+        } elseif (abs($d0) < 0.5 && preg_match($supplierish, $leaf) && $creditors !== '') {
+            [$id, $why] = [$creditors, 'supplier ledger (nets to zero)'];
+        } elseif (preg_match('/\b(bank|hbl|mcb|ubl|abl|meezan|alfalah|askari|allied|faysal|habib|soneri|js)\b/i', $leaf) && !preg_match('/charges|loan|\blc\b/i', $leaf) && ($id = $best($w, '/bank/i')) !== '') {
             $why = 'bank account';
         } elseif (preg_match('/petty|cash/i', $leaf) && ($id = $find('/petty cash|cash in hand|cash/i')) !== '') {
             $why = 'cash';
@@ -524,7 +592,7 @@ function hsec_qb_hints(array $qbNames, array $posting, array $txns): array
             $why = 'similar name';
         } elseif (isset($projects[$low]) || preg_match('/project/i', $leaf)) {
             $why = 'looks like a project: its receivable, revenue or cost account';
-        } elseif (preg_match('/contractor|carpenter|travels?|traders?|enterprises?|electric|motors?|printers?|services|solutions|engineering|works|hardware|logistics|insurance|agency|shipping|furniture|paints?/i', $leaf) && $creditors !== '') {
+        } elseif (preg_match($supplierish, $leaf) && $creditors !== '') {
             [$id, $why] = [$creditors, 'looks like a supplier'];
         } else {
             $why = 'a person or business: supplier → creditors, staff → employee advances';
