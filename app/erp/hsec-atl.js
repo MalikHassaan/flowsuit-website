@@ -6,7 +6,7 @@
 //  * for people who can edit, re-saves a supplier whose stored WHT % no longer matches its filer status, so the
 //    supplier form shows the right rate (payments already work it out from the filer status when they are made).
 (function () {
-  /* global Store, MODS, special, TAB_HOME, render, whtFor */
+  /* global Store, MODS, special, TAB_HOME, render, whtFor, F */
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); };
   var safe = function (f, d) { try { var v = f(); return v === undefined ? d : v; } catch (e) { return d; } };
   var TAB = "atlcheck", B = window.FS_BRIDGE || {}, API = (B.api || "/erp/m/hsec/api") + "/atl";
@@ -19,6 +19,16 @@
       if (r.ok) return r.json();
       return r.text().then(function (t) { return method === "POST" ? { error: "The server answered " + r.status + ": " + String(t).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 200) } : null; });
     }).catch(function (e) { return method === "POST" ? { error: "No answer from the server (" + (e && e.message || "network") + ")." } : null; });
+  }
+  // Look one NTN / CNIC up on the ATL search list the server builds from the last full read.
+  function lookup(q) {
+    return fetch(API + "?q=" + encodeURIComponent(q), { credentials: "same-origin" })
+      .then(function (r) { return r.json(); }).catch(function () { return { error: "No answer from the server." }; });
+  }
+  function said(j) {
+    if (!j || j.error) return "<span style=\"color:#c8202f\">" + esc((j && j.error) || "Could not check.") + "</span>";
+    return (j.found ? "<b>" + esc(j.name || "(no name on FBR's list)") + "</b> · <span style=\"color:#0f997b;font-weight:600\">Filer (on the ATL)</span>"
+      : "<span style=\"color:#c8202f;font-weight:600\">Non-filer: not on the ATL</span>") + " <span class=\"muted\">(" + esc(j.key) + ", list of " + esc(j.listAt || "?") + ")</span>";
   }
   function onTab() { return /(^#|\/)atlcheck\b/.test(location.hash) || !!document.querySelector("[data-fsatl]"); }
   function load() {
@@ -125,11 +135,52 @@
     if (bad.length) miss += "<div class=\"panel\" style=\"border-left:4px solid #d08a00;padding:10px 14px;margin:10px 0\"><b>" + bad.length + " suppliers have an NTN that is not 7 digits (1234567 or 1234567-8) or a 13-digit CNIC</b>, so they cannot be checked: " + bad.join(", ") + ". Correct it on the supplier.</div>";
     return "<div data-fsatl>" + "<p>" + head + "</p>" + err + run +
       (st.at ? "<div class=\"kpis\">" + card("Filers (on the ATL)", c.filer || 0) + card("Non-filers", c.non || 0, c.non ? "warn" : "") + card("No NTN", c.none || 0, c.none ? "warn" : "") + card("Changed at the last check", c.changed || 0) + "</div>" : "") +
+      "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Search the ATL</b> by NTN or, for a sole proprietor, CNIC: " +
+      "<input id=\"fsAtlQ\" placeholder=\"1234567-8 or 35202-1234567-1\" style=\"width:220px\"> <button class=\"btn\" id=\"fsAtlFind\">Search</button>" +
+      "<div id=\"fsAtlAns\" style=\"margin-top:6px\"></div></div>" +
       miss + table + "<p>" + btn + "</p>" + lap +
       "<p class=\"muted\">A supplier not found on the list is set to Non-filer, and its withholding rate becomes the section rate × the non-filer multiple in Setup › Tax rates. NTNs are matched on their first 7 digits; a CNIC on all 13.</p></div>";
   }
 
+  function find() {
+    var q = document.getElementById("fsAtlQ"), out = document.getElementById("fsAtlAns");
+    if (!q || !out || !q.value.trim()) return;
+    out.textContent = "Searching…";
+    lookup(q.value.trim()).then(function (j) { out.innerHTML = said(j); });
+  }
+  document.addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target && e.target.id === "fsAtlQ") { e.preventDefault(); find(); } });
+
+  // Supplier form: when an NTN / CNIC is typed, show the FBR name and status, set "Active taxpayer (ATL)?" and fill an
+  // empty name, so the supplier is saved with the right filer status (and so the right withholding rate).
+  var lastQ = "", memo = {};
+  function formLookup(force) {
+    if (typeof F === "undefined" || !F || F.c !== "vendors") return;
+    var el = document.getElementById("f_ntn"); if (!el) return;
+    var v = el.value.trim(), hint = document.getElementById("fsAtlHint");
+    if (!hint) { hint = document.createElement("div"); hint.id = "fsAtlHint"; hint.className = "hint"; hint.style.marginTop = "4px"; hint.setAttribute("aria-live", "polite"); el.parentNode.appendChild(hint); }
+    if (!v) { hint.innerHTML = ""; lastQ = ""; return; }
+    if (v === lastQ && !force) return; lastQ = v;
+    hint.textContent = "Checking the FBR Active Taxpayer List…";
+    (memo[v] ? Promise.resolve(memo[v]) : lookup(v)).then(function (j) {
+      if (j && !j.error) memo[v] = j;
+      if ((document.getElementById("f_ntn") || {}).value !== el.value) return;
+      hint.innerHTML = said(j);
+      if (!j || j.error) return;
+      var fl = document.getElementById("f_filer"), nm = document.getElementById("f_name");
+      if (fl && fl.value !== (j.found ? "Yes" : "No")) { fl.value = j.found ? "Yes" : "No"; fl.dispatchEvent(new Event("change", { bubbles: true })); }
+      if (nm && !nm.value.trim() && j.name) { nm.value = j.name; nm.dispatchEvent(new Event("input", { bubbles: true })); }
+    });
+  }
+  document.addEventListener("change", function (e) { if (e.target && e.target.id === "f_ntn") formLookup(); }, true);
+  document.addEventListener("focusout", function (e) { if (e.target && e.target.id === "f_ntn") formLookup(); }, true);
+  new MutationObserver(function () {
+    if (typeof F === "undefined" || !F || F.c !== "vendors") { lastQ = ""; return; }
+    var el = document.getElementById("f_ntn");
+    if (el && !document.getElementById("fsAtlHint") && el.value.trim()) formLookup(true);
+  }).observe(document.documentElement, { childList: true, subtree: true });
+
   document.addEventListener("click", function (e) {
+    if (e.target && e.target.closest && e.target.closest("#fsAtlFind")) { e.preventDefault(); find(); return; }
     var sb = e.target && e.target.closest ? e.target.closest("#fsAtlScript") : null;
     if (sb) {
       e.preventDefault(); e.stopPropagation(); sb.disabled = true;
