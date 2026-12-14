@@ -47,7 +47,53 @@ function hsec_clear_group(string $c): string
     return 'Other';
 }
 
-// What could be cleared: group => [[coll, label, count], ...]
+// Where each kind of record shows in the ERP ("Payables › Suppliers"), and its form's name, read from the HSEC app
+// file (its NAV menu, MODS tabs and form titles) plus the screens FlowSuit's add-ons add.
+function hsec_clear_where(): array
+{
+    static $out = null;
+    if ($out !== null) {
+        return $out;
+    }
+    $out = ['where' => [], 'title' => []];
+    $file = hsec_file();
+    $src = is_file($file) ? (string) file_get_contents($file) : '';
+    $area = [];
+    foreach (hsec_nav_full() as [$group, $items]) {
+        foreach ($items as [$k, $label]) {
+            $area[$k] = preg_replace('/^Financials · /', '', $group) . ' › ' . $label;
+        }
+    }
+    if (preg_match_all('/\b(\w+):\{sub:"[^"]*",\s*tabs:\[((?:\["\w+","[^"]+"\],?)+)\]/', $src, $mods, PREG_SET_ORDER)) {
+        foreach ($mods as $m) {
+            preg_match_all('/\["(\w+)","([^"]+)"\]/', $m[2], $tabs, PREG_SET_ORDER);
+            foreach ($tabs as $t) {
+                if (!isset($out['where'][$t[1]])) {
+                    $base = $area[$m[1]] ?? $m[1];
+                    $out['where'][$t[1]] = str_ends_with($base, ' › ' . $t[2]) ? $base : $base . ' › ' . $t[2];
+                }
+            }
+        }
+    }
+    if (preg_match_all('/\b(\w+):\s*\{\s*title:\s*"([^"]+)"/', $src, $ts, PREG_SET_ORDER)) {
+        foreach ($ts as $t) {
+            $out['title'][$t[1]] ??= $t[2];
+        }
+    }
+    $out['where'] += [
+        'pcfunds' => 'Cash advances › Petty cash', 'pcslips' => 'Cash advances › Petty cash', 'pcclaims' => 'Cash advances › Petty cash',
+        'paydemands' => 'Payables › Payment demands', 'chqissued' => 'Payables › Cheques issued', 'fsrectypes' => 'Expenses › Monthly expenses (types)',
+        'custadv' => 'Receivables › Customer advances', 'quotes' => 'Sales › Quotations', 'fscustomers' => 'Receivables › Customers', 'audit' => 'Setup › Audit log',
+    ];
+    foreach ($out['where'] as $k => $w) {
+        if (preg_match('/^amc/i', $k)) {
+            $out['where'][$k] = 'Projects › AMC (maintenance contracts)';
+        }
+    }
+    return $out;
+}
+
+// What could be cleared: group => [[coll, label, count, where], ...]
 function hsec_clear_list(): array
 {
     $out = ['Accounting entries' => [], 'Suppliers, customers, projects and stock' => [], 'AMC' => [], 'HR and payroll' => [], 'Other' => []];
@@ -56,7 +102,10 @@ function hsec_clear_list(): array
         if (in_array($c, HSEC_CLEAR_NEVER, true)) {
             continue;
         }
-        $out[hsec_clear_group($c)][] = [$c, HSEC_CLEAR_NAMES[$c] ?? ucfirst(trim((string) preg_replace('/(?<=[a-z])(?=[A-Z])/', ' ', $c))), (int) $r['n']];
+        $w = hsec_clear_where();
+        $where = $w['where'][$c] ?? (preg_match('/^amc/i', $c) ? 'Projects › AMC (maintenance contracts)' : '');
+        $label = HSEC_CLEAR_NAMES[$c] ?? $w['title'][$c] ?? ucfirst(trim((string) preg_replace('/(?<=[a-z])(?=[A-Z])/', ' ', $c)));
+        $out[hsec_clear_group($c)][] = [$c, $label, (int) $r['n'], $where ?: 'No screen of its own (used inside other forms)'];
     }
     return array_filter($out);
 }
