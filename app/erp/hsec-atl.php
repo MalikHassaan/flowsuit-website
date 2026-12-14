@@ -91,9 +91,75 @@ function atl_stream(string $file, string $member, int $off, string $mark, callab
     }
 }
 
+// The look-up table: every NTN / CNIC on the list with its name, so anyone can be checked by number (hassan,
+// 2026-12-14). Built while the list is read into lookup-new.sqlite and swapped in once the whole list was read. Only
+// FBR's own file layout carries the names next to the numbers; an Excel re-save of it gives numbers without names.
+function atl_lookup_db(string $which): PDO
+{
+    static $h = [];
+    if (!isset($h[$which])) {
+        $h[$which] = new PDO('sqlite:' . atl_dir() . '/' . $which . '.sqlite');
+        $h[$which]->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $h[$which]->exec('PRAGMA synchronous = OFF');
+        $h[$which]->exec('CREATE TABLE IF NOT EXISTS t (k INTEGER PRIMARY KEY, n TEXT NOT NULL)');
+    }
+    return $h[$which];
+}
+
+function atl_lookup_add(array $rows): void
+{
+    if (!$rows) {
+        return;
+    }
+    $db = atl_lookup_db('lookup-new');
+    $st = $db->prepare('INSERT OR IGNORE INTO t (k, n) VALUES (?, ?)');
+    $db->beginTransaction();
+    foreach ($rows as [$k, $n]) {
+        $st->execute([$k, $n]);
+    }
+    $db->commit();
+}
+
+// After a full, accepted read: the new table replaces the old one.
+function atl_lookup_finish(): int
+{
+    $new = atl_dir() . '/lookup-new.sqlite';
+    if (!is_file($new)) {
+        return 0;
+    }
+    $n = (int) atl_lookup_db('lookup-new')->query('SELECT COUNT(*) FROM t')->fetchColumn();
+    if ($n >= ATL_MIN_ROWS) {
+        rename($new, atl_dir() . '/lookup.sqlite');
+    } else {
+        @unlink($new);
+    }
+    return $n;
+}
+
+// One number: what the list says about it.
+function atl_lookup(string $q): array
+{
+    $k = atl_key($q);
+    if ($k === '') {
+        return ['error' => 'Type an NTN (7 digits, or 7 digits and the check digit) or a 13-digit CNIC.'];
+    }
+    $out = ['key' => $k];
+    $st = atl_status();
+    $out['listAt'] = $st['at'] ?? null;
+    if (!is_file(atl_dir() . '/lookup.sqlite')) {
+        return $out + ['error' => 'The search list is made the next time the laptop sends the FBR list.'];
+    }
+    $db = new PDO('sqlite:' . atl_dir() . '/lookup.sqlite');
+    $r = $db->prepare('SELECT n FROM t WHERE k = ?');
+    $r->execute([(int) $k]);
+    $n = $r->fetchColumn();
+    return $out + ['found' => $n !== false, 'name' => $n === false ? '' : (string) $n];
+}
+
 // A fresh scan of $file for $keys (key => true for the NTNs / CNICs we look for). Scanned in steps by atl_scan_step.
 function atl_scan_init(string $file, array $keys): array
 {
+    @unlink(atl_dir() . '/lookup-new.sqlite');
     $S = ['keys' => $keys, 'phase' => 'csv', 'sheets' => [], 'sheet' => 0, 'off' => 0, 'si' => 0, 'sst' => null, 'idx' => [], 'rows' => 0, 'found' => []];
     if (file_get_contents($file, false, null, 0, 4) !== "PK\x03\x04") {
         return $S;                   // a plain CSV / text export: NTN is the second column
@@ -223,7 +289,7 @@ function atl_scan_step(string $file, array &$S, float $deadline = INF): bool
             if (str_contains($c, ' r="B')) {
                 preg_match_all('#<' . $p . 'c\b([^>]*\br="B\d+"[^>]*)>(?:<' . $p . 'v>([^<]*)</' . $p . 'v>|<' . $p . 'is><' . $p . 't[^>]*>([^<]*)</' . $p . 't>)#', $c, $m, PREG_SET_ORDER);
                 foreach ($m as $x) {
-                    $cells[] = [$x[1], ($x[2] ?? '') !== '' ? $x[2] : ($x[3] ?? ''), ($x[2] ?? '') !== ''];
+                    $cells[] = [$x[1], ($x[2] ?? '') !== '' ? $x[2] : ($x[3] ?? ''), ($x[2] ?? '') !== '', ''];
                 }
             } else {
                 preg_match_all('#<' . $p . 'row\b[^>]*>(.*?)</' . $p . 'row>#s', $c, $rows);
@@ -233,14 +299,20 @@ function atl_scan_step(string $file, array &$S, float $deadline = INF): bool
                     }
                     $attr = $m[1][1];
                     $in = $m[1][2] ?? '';
+                    $name = preg_match('#>([^<>]+)</#', $m[2][2] ?? '', $y) ? trim(html_entity_decode($y[1], ENT_QUOTES | ENT_XML1)) : '';
+                    $biz = preg_match('#>([^<>]+)</#', $m[3][2] ?? '', $y) ? trim(html_entity_decode($y[1], ENT_QUOTES | ENT_XML1)) : '';
+                    if ($biz !== '' && strcasecmp($biz, $name) !== 0) {
+                        $name = $name === '' ? $biz : $name . ' / ' . $biz;
+                    }
                     if (preg_match('#<' . $p . 'v>([^<]*)</' . $p . 'v>#', $in, $v)) {
-                        $cells[] = [$attr, $v[1], true];
+                        $cells[] = [$attr, $v[1], true, $name];
                     } elseif (preg_match('#<' . $p . 't[^>]*>([^<]*)</' . $p . 't>#', $in, $v)) {
-                        $cells[] = [$attr, $v[1], false];
+                        $cells[] = [$attr, $v[1], false, $name];
                     }
                 }
             }
-            foreach ($cells as [$attr, $val, $isV]) {
+            $add = [];
+            foreach ($cells as [$attr, $val, $isV, $name]) {
                 if ($isV && str_contains($attr, 't="s"')) {
                     $S['rows']++;
                     $k = $S['idx'][(int) $val] ?? null;
@@ -250,12 +322,14 @@ function atl_scan_step(string $file, array &$S, float $deadline = INF): bool
                         continue;
                     }
                     $S['rows']++;
+                    $add[] = [(int) $k, $name];
                     $k = isset($keys[$k]) ? $k : null;
                 }
                 if ($k !== null) {
                     $S['found'][$k] = true;
                 }
             }
+            atl_lookup_add($add);
         }, $deadline);
         $S['off'] = $r['off'];
         if (!$r['eof']) {
@@ -336,6 +410,7 @@ function atl_apply_found(array $scan, string $source, float $t0): array
 {
     $db = hsec_db();
     $sup = atl_suppliers($db);
+    $lookup = $scan['rows'] >= ATL_MIN_ROWS ? atl_lookup_finish() : 0;
     if ($scan['rows'] < ATL_MIN_ROWS) {
         throw new RuntimeException('The downloaded file has only ' . number_format($scan['rows']) . ' NTNs, so it is not the full ATL. Suppliers were not changed.' . (!empty($scan['tags']) ? ' (' . trim($scan['tags']) . ')' : ''));
     }
@@ -367,7 +442,8 @@ function atl_apply_found(array $scan, string $source, float $t0): array
         }
         $db->exec('COMMIT');
         atl_save_status(['ok' => true, 'at' => date('Y-m-d H:i'), 'ts' => time(), 'source' => $source, 'rows' => $scan['rows'],
-            'secs' => (int) round(microtime(true) - $t0), 'counts' => $n, 'results' => $res]);
+            'secs' => (int) round(microtime(true) - $t0), 'counts' => $n, 'results' => $res,
+            'lookup' => $lookup ?: (int) (atl_status()['lookup'] ?? 0)]);
     } catch (Throwable $ex) {
         if ($db->inTransaction()) {
             $db->exec('ROLLBACK');
@@ -456,6 +532,9 @@ function atl_due(): bool
 // The answer comes first and the work goes on in the background where the server allows it.
 function atl_api(array $me, string $method): void
 {
+    if ($method === 'GET' && isset($_GET['q'])) {
+        taj_json(atl_lookup((string) $_GET['q']));
+    }
     if ($method === 'GET') {
         $st = atl_status();
         if (!erp_can($me, 'hsec', 'edit')) {
