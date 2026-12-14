@@ -92,8 +92,8 @@
   <fieldset class="clear-group" style="border:1px solid var(--line,#e3e6eb);border-radius:8px;padding:8px 14px;margin:0 0 10px">
     <legend style="font-weight:600;padding:0 6px"><?= e($group) ?></legend>
     <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px">
-<?php foreach ($items as [$c, $label, $n]): ?>
-      <label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" name="colls[]" value="<?= e($c) ?>"> <?= e($label) ?> <span class="muted">(<?= number_format($n) ?>)</span></label>
+<?php foreach ($items as [$c, $label, $n, $where]): ?>
+      <label style="display:flex;gap:8px;align-items:flex-start;font-weight:400;padding:4px 0"><input type="checkbox" name="colls[]" value="<?= e($c) ?>" style="margin-top:3px"> <span><?= e($label) ?> <span class="muted">(<?= number_format($n) ?>)</span><br><small class="muted">Shown in: <?= e($where) ?></small></span></label>
 <?php endforeach; ?>
     </div>
   </fieldset>
