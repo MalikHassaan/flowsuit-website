@@ -25,9 +25,22 @@
     return fetch(API + "?q=" + encodeURIComponent(q), { credentials: "same-origin" })
       .then(function (r) { return r.json(); }).catch(function () { return { error: "No answer from the server." }; });
   }
+  // Dashes go in as the number is typed: NTN 1234567-8, CNIC 35202-1234567-1.
+  var qt = "ntn";
+  function dash(v, t) {
+    var d = String(v || "").replace(/\D+/g, "");
+    if (t === "cnic") { d = d.slice(0, 13); return d.length > 12 ? d.slice(0, 5) + "-" + d.slice(5, 12) + "-" + d.slice(12) : d.length > 5 ? d.slice(0, 5) + "-" + d.slice(5) : d; }
+    d = d.slice(0, 8); return d.length > 7 ? d.slice(0, 7) + "-" + d.slice(7) : d;
+  }
+  // FBR repeats the name in its business-name column ("X / X,X"): show each part once.
+  function nameOf(n) {
+    var seen = {}, out = [];
+    String(n || "").split(/\s*\/\s*|\s*,\s*/).forEach(function (p) { var k = p.trim().toUpperCase(); if (k && !seen[k]) { seen[k] = 1; out.push(p.trim()); } });
+    return out.join(" / ");
+  }
   function said(j) {
     if (!j || j.error) return "<span style=\"color:#c8202f\">" + esc((j && j.error) || "Could not check.") + "</span>";
-    return (j.found ? "<b>" + esc(j.name || "(no name on FBR's list)") + "</b> · <span style=\"color:#0f997b;font-weight:600\">Filer (on the ATL)</span>"
+    return (j.found ? "<b>" + esc(nameOf(j.name) || "(no name on FBR's list)") + "</b> · <span style=\"color:#0f997b;font-weight:600\">Filer (on the ATL)</span>"
       : "<span style=\"color:#c8202f;font-weight:600\">Non-filer: not on the ATL</span>") + " <span class=\"muted\">(" + esc(j.key) + ", list of " + esc(j.listAt || "?") + ")</span>";
   }
   function onTab() { return /(^#|\/)atlcheck\b/.test(location.hash) || !!document.querySelector("[data-fsatl]"); }
@@ -154,7 +167,8 @@
     return "<div data-fsatl>" + "<p>" + head + "</p>" + err + run +
       cards +
       "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Search the ATL</b> by NTN or, for a sole proprietor, CNIC: " +
-      "<input id=\"fsAtlQ\" placeholder=\"1234567-8 or 35202-1234567-1\" style=\"width:220px\"> <button class=\"btn\" id=\"fsAtlFind\">Search</button>" +
+      "<select id=\"fsAtlT\" style=\"width:auto\"><option value=\"ntn\"" + (qt === "ntn" ? " selected" : "") + ">NTN</option><option value=\"cnic\"" + (qt === "cnic" ? " selected" : "") + ">CNIC (sole proprietor)</option></select> " +
+      "<input id=\"fsAtlQ\" inputmode=\"numeric\" placeholder=\"" + (qt === "cnic" ? "35202-1234567-1" : "1234567-8") + "\" maxlength=\"" + (qt === "cnic" ? 15 : 9) + "\" style=\"width:170px\"> <button class=\"btn\" id=\"fsAtlFind\">Search</button>" +
       "<div id=\"fsAtlAns\" style=\"margin-top:6px\"></div></div>" +
       table + "<p>" + btn + "</p>" + lap +
       "<p class=\"muted\">A company (Pvt Ltd) is checked by its 7-digit NTN; a sole proprietor by the 13-digit CNIC. A supplier not on the list is a Non-filer, and its withholding rate becomes the section rate × the non-filer multiple in Setup › Tax rates.</p></div>";
@@ -163,14 +177,24 @@
   function find() {
     var q = document.getElementById("fsAtlQ"), out = document.getElementById("fsAtlAns");
     if (!q || !out || !q.value.trim()) return;
+    var d = q.value.replace(/\D+/g, "");
+    if (qt === "cnic" ? d.length !== 13 : d.length !== 7 && d.length !== 8) { out.innerHTML = "<span style=\"color:#c8202f\">" + (qt === "cnic" ? "A CNIC has 13 digits." : "An NTN has 7 digits, or 8 with the check digit.") + "</span>"; return; }
     out.textContent = "Searching…";
     lookup(q.value.trim()).then(function (j) { out.innerHTML = said(j); });
   }
   document.addEventListener("input", function (e) {
+    if (e.target && e.target.id === "fsAtlQ") { e.target.value = dash(e.target.value, qt); return; }
     if (!e.target || e.target.id !== "fsAtlF") return;
     fq = e.target.value; var pos = e.target.selectionStart;
     safe(function () { render(); });
     var f = document.getElementById("fsAtlF"); if (f) { f.focus(); try { f.setSelectionRange(pos, pos); } catch (x) {} }
+  });
+  document.addEventListener("change", function (e) {
+    if (!e.target || e.target.id !== "fsAtlT") return;
+    qt = e.target.value;
+    var q = document.getElementById("fsAtlQ"), out = document.getElementById("fsAtlAns");
+    if (q) { q.value = ""; q.placeholder = qt === "cnic" ? "35202-1234567-1" : "1234567-8"; q.maxLength = qt === "cnic" ? 15 : 9; q.focus(); }
+    if (out) out.innerHTML = "";
   });
   document.addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target && e.target.id === "fsAtlQ") { e.preventDefault(); find(); } });
 
@@ -194,7 +218,7 @@
       if (fl && fl.value !== (j.found ? "Yes" : "No")) { fl.value = j.found ? "Yes" : "No"; fl.dispatchEvent(new Event("change", { bubbles: true })); }
       var ty = document.getElementById("f_vtype"), want = j.key.length === 13 ? "Individual or AOP" : /\b(PVT|PRIVATE|LTD|LIMITED)\b/i.test(j.name || "") ? "Company" : "";
       if (ty && want && ty.value !== want) { ty.value = want; ty.dispatchEvent(new Event("change", { bubbles: true })); }
-      if (nm && !nm.value.trim() && j.name) { nm.value = j.name; nm.dispatchEvent(new Event("input", { bubbles: true })); }
+      if (nm && !nm.value.trim() && j.name) { nm.value = nameOf(j.name); nm.dispatchEvent(new Event("input", { bubbles: true })); }
     });
   }
   document.addEventListener("change", function (e) { if (e.target && e.target.id === "f_ntn") formLookup(); }, true);
