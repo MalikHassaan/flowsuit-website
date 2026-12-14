@@ -86,10 +86,20 @@
 <form class="panel upload" method="post" data-busy>
   <?= erp_csrf_field() ?>
   <input type="hidden" name="action" value="clear">
-  <h2>Clear old HSEC records</h2>
-  <p class="muted">Deletes every voucher, invoice, bill, payroll and other record in HSEC so you can start again from QuickBooks. It keeps the <b>chart of accounts</b>, the <b>company setup</b> and <b>users &amp; roles</b>. Every deleted record is still kept in the server's change log. Download a backup first under <a href="/erp/backups">Backups</a>.</p>
+  <h2>Delete HSEC records</h2>
+  <p class="muted">Tick only what should be deleted; everything you leave unticked stays. The <b>chart of accounts</b>, <b>company setup</b>, <b>users &amp; roles</b> and the <b>audit log</b> are never deleted. Every deleted record is still kept in the server's change log. Download a backup first under <a href="/erp/backups">Backups</a>.</p>
+<?php foreach (hsec_clear_list() as $group => $items): ?>
+  <fieldset class="clear-group" style="border:1px solid var(--line,#e3e6eb);border-radius:8px;padding:8px 14px;margin:0 0 10px">
+    <legend style="font-weight:600;padding:0 6px"><?= e($group) ?></legend>
+    <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:4px 16px">
+<?php foreach ($items as [$c, $label, $n]): ?>
+      <label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" name="colls[]" value="<?= e($c) ?>"> <?= e($label) ?> <span class="muted">(<?= number_format($n) ?>)</span></label>
+<?php endforeach; ?>
+    </div>
+  </fieldset>
+<?php endforeach; ?>
   <label>Type CLEAR to confirm<input name="confirm" autocomplete="off" required pattern="CLEAR" placeholder="CLEAR"></label>
-  <button class="btn btn-danger" type="submit">Clear old records</button>
+  <button class="btn btn-danger" type="submit">Delete the ticked records</button>
 </form>
 <form class="panel upload" method="post" enctype="multipart/form-data" data-busy>
   <?= erp_csrf_field() ?>
