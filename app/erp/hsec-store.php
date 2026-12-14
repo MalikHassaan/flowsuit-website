@@ -889,5 +889,8 @@ function hsec_module(bool $raw, bool $post): void
         'updated' => is_file($file) ? filemtime($file) : null, 'counts' => hsec_counts(), 'errors' => $errors,
         'companies' => $me['is_admin'] ? hsec_companies() : [], 'check' => $check, 'posting' => $posting,
         'suggest' => $check ? hsec_qb_suggest(array_keys($check['accounts']), $posting) : [],
-        'hints' => $check ? hsec_qb_hints(array_keys($check['accounts']), $posting, $check['txns']) : []]);
+        'hints' => $check ? hsec_qb_hints(array_keys($check['accounts']), $posting, $check['txns']) : [],
+        'qbNames' => $check ? hsec_qb_names($check['txns']) : [],
+        'projOpts' => $check ? hsec_qb_projopts((string) $check['entity']) : [],
+        'projPick' => $check ? hsec_qb_projpick((string) $check['entity'], hsec_qb_names($check['txns'])) : []]);
 }

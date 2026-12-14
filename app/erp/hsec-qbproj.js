@@ -27,7 +27,7 @@
   var RUN = { busy: false, last: 0 };
   async function run() {
     if (RUN.busy || !(window.FS_BRIDGE && FS_BRIDGE.edit) || !Store.data.projects.length) return;
-    var todo = Store.data.journals.filter(function (j) { return j.source && j.source.c === "qbimport" && !j.costCentre && !(j.lines || []).some(function (l) { return l.project || l.costCentre; }); })
+    var todo = Store.data.journals.filter(function (j) { return j.source && j.source.c === "qbimport" && !j.costCentre && !j.qbProjSet && !(j.lines || []).some(function (l) { return l.project || l.costCentre; }); })
       .map(function (j) { return [j, projectOf(j)]; }).filter(function (x) { return x[1]; });
     if (!todo.length) return;
     RUN.busy = true; var n = 0;
