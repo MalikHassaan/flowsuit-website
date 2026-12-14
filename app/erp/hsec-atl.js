@@ -108,11 +108,11 @@
       (st.laptop ? "(set up; making a new script switches the old one off). " : "(not set up). ") +
       "FBR turns the hosting server away, so a laptop in Pakistan downloads the list once a day, the first time it is used, and sends it here. " +
       "<button class=\"btn\" id=\"fsAtlScript\">Download laptop script</button></div>" : "";
-    var rows = [], none = [], R = st.results || {}, V = {};
+    var rows = [], none = [], bad = [], R = st.results || {}, V = {};
     ((Store.data && Store.data.vendors) || []).forEach(function (v) { V[v.id] = v; });
     Object.keys(R).forEach(function (id) {
       var r = R[id], v = V[id] || {};
-      if (r.on === null) { none.push(esc(r.name || v.name || id)); return; }
+      if (r.on === null) { var typed = r.ntn || v.ntn || ""; (typed ? bad : none).push(esc(r.name || v.name || id) + (typed ? " (<i>" + esc(typed) + "</i>)" : "")); return; }
       var rate = v.whtSec ? safe(function () { return whtFor(v); }, null) : null;
       rows.push([r.on ? 1 : 0, r.name || v.name || "", "<tr><td>" + esc(r.name || v.name || "") + "</td><td>" + esc(r.ntn) + "</td><td>" +
         (r.on ? "<span style=\"color:#0f997b;font-weight:600\">Filer</span>" : "<span style=\"color:#c8202f;font-weight:600\">Non-filer</span>") + "</td><td>" + esc(v.whtSec || "") + "</td><td class=\"num\">" +
@@ -122,6 +122,7 @@
     var table = rows.length ? "<h3>Suppliers</h3><div class=\"panel tw\"><table><thead><tr><th>Supplier</th><th>NTN / CNIC</th><th>FBR ATL</th><th>WHT section</th><th class=\"num\">WHT rate now</th></tr></thead><tbody>" +
       rows.map(function (r) { return r[2]; }).join("") + "</tbody></table></div>" : (st.results ? "" : "<p class=\"muted\">Supplier lines are shown to people who can edit HSEC.</p>");
     var miss = none.length ? "<div class=\"panel\" style=\"border-left:4px solid #d08a00;padding:10px 14px;margin:10px 0\"><b>" + none.length + " suppliers have no NTN or CNIC</b>, so they cannot be checked and keep their current status: " + none.join(", ") + ". Add the NTN on the supplier.</div>" : "";
+    if (bad.length) miss += "<div class=\"panel\" style=\"border-left:4px solid #d08a00;padding:10px 14px;margin:10px 0\"><b>" + bad.length + " suppliers have an NTN that is not 7 digits (1234567 or 1234567-8) or a 13-digit CNIC</b>, so they cannot be checked: " + bad.join(", ") + ". Correct it on the supplier.</div>";
     return "<div data-fsatl>" + "<p>" + head + "</p>" + err + run +
       (st.at ? "<div class=\"kpis\">" + card("Filers (on the ATL)", c.filer || 0) + card("Non-filers", c.non || 0, c.non ? "warn" : "") + card("No NTN", c.none || 0, c.none ? "warn" : "") + card("Changed at the last check", c.changed || 0) + "</div>" : "") +
       miss + table + "<p>" + btn + "</p>" + lap +

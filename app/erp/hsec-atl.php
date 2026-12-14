@@ -347,7 +347,7 @@ function atl_apply_found(array $scan, string $source, float $t0): array
         foreach ($sup as $id => $s) {
             if ($s['key'] === '') {
                 $n['none']++;
-                $res[$id] = ['name' => (string) ($s['v']['name'] ?? ''), 'ntn' => '', 'on' => null];
+                $res[$id] = ['name' => (string) ($s['v']['name'] ?? ''), 'ntn' => trim((string) ($s['v']['ntn'] ?? '')), 'on' => null];
                 continue;
             }
             $on = isset($scan['found'][$s['key']]);
