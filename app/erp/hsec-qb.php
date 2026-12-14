@@ -10,6 +10,8 @@ function hsec_qb_db(): PDO
 {
     $db = hsec_db();
     $db->exec('CREATE TABLE IF NOT EXISTS hsec_qbmap (qb_name TEXT PRIMARY KEY, account_id TEXT NOT NULL)');
+    // The project chosen for each QuickBooks name (Customer:Job) per company; '' = chosen "No project".
+    $db->exec('CREATE TABLE IF NOT EXISTS hsec_qbproj (entity TEXT NOT NULL, qb_name TEXT NOT NULL, project_id TEXT NOT NULL, PRIMARY KEY (entity, qb_name))');
     return $db;
 }
 
@@ -604,9 +606,68 @@ function hsec_qb_short(string $name): string
     return $t !== '' ? $t : $s;
 }
 
+// The QuickBooks name a line is matched to a project by (its Customer:Job, else its Name).
+function hsec_qb_key(array $l): string
+{
+    return ($l['job'] ?? '') !== '' ? (string) $l['job'] : (string) ($l['name'] ?? '');
+}
+
+// Every QuickBooks name in the report with its number of lines, in a fixed order (the check page's rows follow it).
+function hsec_qb_names(array $txns): array
+{
+    $out = [];
+    foreach ($txns as $t) {
+        foreach ($t['lines'] as $l) {
+            $k = hsec_qb_key($l);
+            if ($k !== '') {
+                $out[$k] = ($out[$k] ?? 0) + 1;
+            }
+        }
+    }
+    ksort($out, SORT_NATURAL | SORT_FLAG_CASE);
+    return $out;
+}
+
+// The company's projects for the check page: id => "code name".
+function hsec_qb_projopts(string $entity): array
+{
+    $out = [];
+    foreach (hsec_db()->query("SELECT id, data FROM hsec_docs WHERE coll = 'projects' AND data IS NOT NULL") as $r) {
+        $p = json_decode($r['data'], true) ?: [];
+        if (($p['entity'] ?? '') === $entity && trim((string) ($p['name'] ?? '')) !== '') {
+            $out[$r['id']] = trim(trim((string) ($p['code'] ?? '')) . ' ' . trim((string) $p['name']));
+        }
+    }
+    natcasesort($out);
+    return $out;
+}
+
+// The project each QuickBooks name goes to on the check page: remembered choice first, else the name match.
+// qb => ['id' => project id or '', 'how' => 'saved' | 'match' | ''].
+function hsec_qb_projpick(string $entity, array $names): array
+{
+    $saved = [];
+    $st = hsec_qb_db()->prepare('SELECT qb_name, project_id FROM hsec_qbproj WHERE entity = ?');
+    $st->execute([$entity]);
+    foreach ($st->fetchAll(PDO::FETCH_NUM) as [$q, $id]) {
+        $saved[$q] = $id;
+    }
+    $projects = hsec_qb_projects(hsec_db(), $entity);
+    $out = [];
+    foreach (array_keys($names) as $q) {
+        if (array_key_exists($q, $saved)) {
+            $out[$q] = ['id' => $saved[$q], 'how' => 'saved'];
+        } else {
+            $id = hsec_qb_match($projects, (string) $q);
+            $out[$q] = ['id' => $id ?? '', 'how' => $id === null ? '' : 'match'];
+        }
+    }
+    return $out;
+}
+
 // Writes the parsed transactions as posted vouchers for one company. Ids come from the QuickBooks
 // transaction, so loading the same report again changes nothing.
-function hsec_qb_import(array $me, array $parsed, string $entity, array $mapping): array
+function hsec_qb_import(array $me, array $parsed, string $entity, array $mapping, ?array $projMap = null): array
 {
     $db = hsec_qb_db();
     $now = gmdate('Y-m-d\TH:i:s.000\Z');
@@ -620,6 +681,12 @@ function hsec_qb_import(array $me, array $parsed, string $entity, array $mapping
         $saveMap = $db->prepare('INSERT INTO hsec_qbmap (qb_name, account_id) VALUES (?, ?) ON CONFLICT(qb_name) DO UPDATE SET account_id = excluded.account_id');
         foreach ($mapping as $qb => $id) {
             $saveMap->execute([$qb, $id]);
+        }
+        if ($projMap !== null) {
+            $saveProj = $db->prepare('INSERT INTO hsec_qbproj (entity, qb_name, project_id) VALUES (?, ?, ?) ON CONFLICT(entity, qb_name) DO UPDATE SET project_id = excluded.project_id');
+            foreach ($projMap as $q => $pid) {
+                $saveProj->execute([$entity, $q, $pid]);
+            }
         }
         // Voucher numbers continue from the highest one already used for this company.
         $next = [];
@@ -663,19 +730,27 @@ function hsec_qb_import(array $me, array $parsed, string $entity, array $mapping
                 $memo = $memo !== '' ? $memo : $l['memo'];
                 $payee = $payee !== '' ? $payee : hsec_qb_short($l['name']);
             }
-            // the voucher goes to a project when its lines name exactly one of the company's projects
+            // the voucher goes to a project when its lines name exactly one project: the one chosen for that
+            // QuickBooks name on the check page, else the name match
             $pids = [];
+            $chosen = false;
             foreach ($t['lines'] as $l) {
-                $pid = hsec_qb_match($projects, ($l['job'] ?? '') !== '' ? $l['job'] : $l['name']);
+                $k = hsec_qb_key($l);
+                if ($projMap !== null && array_key_exists($k, $projMap)) {
+                    $chosen = true;
+                    $pid = $projMap[$k] !== '' ? $projMap[$k] : null;
+                } else {
+                    $pid = hsec_qb_match($projects, $k);
+                }
                 if ($pid !== null) {
                     $pids[$pid] = true;
                 }
             }
-            $cc = count($pids) === 1 ? (string) array_key_first($pids) : (string) ($old['costCentre'] ?? '');
+            $cc = count($pids) === 1 ? (string) array_key_first($pids) : ($chosen ? '' : (string) ($old['costCentre'] ?? ''));
             $ref = $old['ref'] ?? sprintf('%s-%s-%04d', $prefix, $entity, $next[$prefix] = ($next[$prefix] ?? 0) + 1);
             $rec = ['approvals' => [], 'createdAt' => $old['createdAt'] ?? $now, 'date' => $t['date'], 'dept' => $dept, 'entity' => $entity,
                 'lines' => $lines, 'maker' => ['at' => $now, 'name' => 'QuickBooks import'], 'narration' => $memo !== '' ? $memo : trim($t['type'] . ' ' . $t['num']),
-                'opening' => 'No', 'payee' => $payee, 'postedBy' => ['at' => $now, 'auto' => true, 'name' => 'QuickBooks import'],
+                'opening' => 'No', 'payee' => $payee, 'qbProjSet' => $chosen, 'postedBy' => ['at' => $now, 'auto' => true, 'name' => 'QuickBooks import'],
                 'qbNum' => $t['num'], 'qbTrans' => $t['trans'], 'qbType' => $t['type'], 'ref' => $ref,
                 'source' => ['c' => 'qbimport', 'id' => 'QB-' . $entity . '-' . $key], 'status' => 'Posted', 'updatedAt' => $now, 'vtype' => $vtype];
             if ($cc !== '') {
@@ -827,12 +902,21 @@ function hsec_qb_action(array $me, string $action): ?string
             }
             throw new RuntimeException('Choose an HSEC account for every QuickBooks account (' . $missing . ' left).');
         }
-        $r = hsec_qb_import($me, $p, (string) $p['entity'], $mapping);
+        $projs = hsec_qb_projopts((string) $p['entity']);
+        $projMap = [];
+        foreach (array_keys(hsec_qb_names($p['txns'])) as $i => $q) {
+            if (!isset($_POST['proj'][$i])) {
+                continue;
+            }
+            $pid = (string) $_POST['proj'][$i];
+            $projMap[(string) $q] = isset($projs[$pid]) ? $pid : '';
+        }
+        $r = hsec_qb_import($me, $p, (string) $p['entity'], $mapping, $projMap);
         hsec_qb_drop();
         return 'Imported ' . number_format($r['done']) . ' vouchers for ' . $p['entity']
             . ($r['same'] ? ', ' . number_format($r['same']) . ' were already here' : '')
             . ($r['kept'] ? ', ' . number_format($r['kept']) . ' posted vouchers kept as they are' : '')
-            . ($r['linked'] ? '; ' . number_format($r['linked']) . ' linked to their project by the QuickBooks name (Customer:Job)' : '') . '.';
+            . ($r['linked'] ? '; ' . number_format($r['linked']) . ' linked to a project' : '') . '.';
     }
     return null;
 }

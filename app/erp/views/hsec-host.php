@@ -73,6 +73,45 @@
     </select></td></tr>
 <?php endforeach; ?>
   </tbody></table></div>
+<?php $qbNames = $qbNames ?? []; $projOpts = $projOpts ?? []; $projPick = $projPick ?? [];
+    // Names linked automatically (the name contains one project) are only listed; the table asks about the rest,
+    // names that look like a project ("HSEC - 007 ...") first.
+    $auto = []; $ask = [];
+    $i = 0;
+    foreach ($qbNames as $q => $n) {
+        $pp = $projPick[$q] ?? ['id' => '', 'how' => ''];
+        if ($pp['how'] === 'match' && $pp['id'] !== '') {
+            $auto[] = [(string) $q, $projOpts[$pp['id']] ?? ''];
+        } else {
+            $ask[] = [$i, (string) $q, $n, $pp['id'], hsec_qb_short((string) $q) !== (string) $q];
+        }
+        $i++;
+    }
+    usort($ask, fn($x, $y) => [!$x[4], $x[0]] <=> [!$y[4], $y[0]]); ?>
+  <h3 id="qb-proj">Projects for names not linked automatically</h3>
+<?php if (!$projOpts): ?>
+  <p class="muted">This company has no projects in HSEC yet, so vouchers are imported without a project. Add the projects under Projects first, then upload the report again to link them.</p>
+<?php else: ?>
+<?php if ($auto): ?>
+  <details><summary class="muted"><b><?= count($auto) ?></b> name<?= count($auto) === 1 ? '' : 's' ?> linked to a project automatically (show)</summary>
+    <ul class="muted"><?php foreach ($auto as [$q, $label]): ?><li><?= e($q) ?> → <?= e($label) ?></li><?php endforeach; ?></ul></details>
+<?php endif; ?>
+<?php if ($ask): ?>
+  <p class="muted">Choose the project for any name below that belongs to one; names that look like a project are listed first. Leave suppliers, staff and other names on "No project". A voucher naming two different projects gets none. Choices are remembered for this company.</p>
+  <div class="table-scroll"><table class="data qb-map qb-proj"><thead><tr><th>QuickBooks name</th><th class="num">Lines</th><th>HSEC project</th></tr></thead><tbody>
+<?php foreach ($ask as [$idx, $q, $n, $pid0, $looks]): ?>
+    <tr<?= $looks && $pid0 === '' ? ' class="is-todo"' : '' ?>><td><?= e($q) ?></td><td class="num"><?= number_format($n) ?></td><td>
+      <select name="proj[<?= $idx ?>]"><option value="">No project</option>
+<?php foreach ($projOpts as $pid => $label): ?>
+        <option value="<?= e($pid) ?>"<?= $pid === $pid0 ? ' selected' : '' ?>><?= e($label) ?></option>
+<?php endforeach; ?>
+      </select></td></tr>
+<?php endforeach; ?>
+  </tbody></table></div>
+<?php else: ?>
+  <p class="muted">Every name that names a project was linked automatically.</p>
+<?php endif; ?>
+<?php endif; ?>
 <?php endif; ?>
   <script>
   // Type in the search box: picking a match from the list sets the account below it.
