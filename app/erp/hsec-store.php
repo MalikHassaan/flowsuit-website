@@ -888,5 +888,6 @@ function hsec_module(bool $raw, bool $post): void
     erp_render('hsec-host', ['me' => $me, 'module' => $module, 'hasFile' => is_file($file),
         'updated' => is_file($file) ? filemtime($file) : null, 'counts' => hsec_counts(), 'errors' => $errors,
         'companies' => $me['is_admin'] ? hsec_companies() : [], 'check' => $check, 'posting' => $posting,
-        'suggest' => $check ? hsec_qb_suggest(array_keys($check['accounts']), $posting) : []]);
+        'suggest' => $check ? hsec_qb_suggest(array_keys($check['accounts']), $posting) : [],
+        'hints' => $check ? hsec_qb_hints(array_keys($check['accounts']), $posting, $check['txns']) : []]);
 }

@@ -43,12 +43,29 @@
     <tr><td><?= e($u['date']) ?></td><td><?= e($u['type']) ?></td><td><?= e($u['num']) ?></td><td class="num"><?= number_format($u['diff'], 2) ?></td></tr>
 <?php endforeach; ?>
   </tbody></table></div>
-<?php else: $left = count(array_filter($suggest, fn($v) => $v === '')); ?>
+<?php else:
+    $hints = $hints ?? [];
+    $sugg = 0;
+    foreach ($check['accounts'] as $qb => $n) {
+        if (($suggest[$qb] ?? '') === '' && ($hints[$qb]['id'] ?? '') !== '') {
+            $suggest[$qb] = $hints[$qb]['id'];
+            $sugg++;
+            $hints[$qb]['suggested'] = true;
+        }
+    }
+    $left = count(array_filter($suggest, fn($v) => $v === '')); ?>
   <h3>Match each QuickBooks account to an HSEC account</h3>
-  <p class="muted">Matches are remembered, so the next company or a re-import only asks about new accounts.<?= $left ? ' <b>' . $left . ' still to choose.</b>' : ' All accounts are matched; check them and import.' ?></p>
+  <p class="muted">Matches are remembered, so the next company or a re-import only asks about new accounts. Type a code or name in the box to search.<?= $sugg ? ' <b>' . $sugg . ' suggested</b> (marked blue): check each one.' : '' ?><?= $left ? ' <b>' . $left . ' still to choose.</b>' : ' Everything has an account; check them and import.' ?></p>
+  <datalist id="qbAccts">
+<?php foreach ($posting as $id => $a): ?>
+    <option value="<?= e($a['code'] . ' ' . $a['name']) ?>" data-id="<?= e($id) ?>"></option>
+<?php endforeach; ?>
+  </datalist>
   <div class="table-scroll"><table class="data qb-map"><thead><tr><th>QuickBooks account</th><th class="num">Lines</th><th>HSEC account</th></tr></thead><tbody>
-<?php $i = 0; foreach ($check['accounts'] as $qb => $n): $pick = $suggest[$qb] ?? ''; ?>
-    <tr class="<?= $pick === '' ? 'is-todo' : '' ?>"><td><?= e($qb) ?></td><td class="num"><?= number_format($n) ?></td><td><select name="map[<?= $i++ ?>]" required>
+<?php $i = 0; foreach ($check['accounts'] as $qb => $n): $pick = $suggest[$qb] ?? ''; $h = $hints[$qb] ?? null; ?>
+    <tr class="<?= $pick === '' ? 'is-todo' : (!empty($h['suggested']) ? 'is-sugg' : '') ?>"><td><?= e($qb) ?><?php if ($h): ?><br><small class="muted"><?= !empty($h['suggested']) ? 'Suggested: ' : ($pick === '' ? 'Hint: ' : '') ?><?= $pick === '' || !empty($h['suggested']) ? e($h['why']) . ' · ' : '' ?><?= e($h['side']) ?></small><?php endif; ?></td><td class="num"><?= number_format($n) ?></td><td>
+      <input class="qb-find" list="qbAccts" placeholder="Search code or name…" autocomplete="off" style="width:100%;margin-bottom:4px">
+      <select name="map[<?= $i++ ?>]" required>
       <option value="">Choose…</option>
 <?php foreach ($posting as $id => $a): ?>
       <option value="<?= e($id) ?>"<?= $id === $pick ? ' selected' : '' ?>><?= e($a['code'] . ' ' . $a['name']) ?></option>
@@ -57,6 +74,18 @@
 <?php endforeach; ?>
   </tbody></table></div>
 <?php endif; ?>
+  <script>
+  // Type in the search box: picking a match from the list sets the account below it.
+  document.addEventListener('input', function (e) {
+    var f = e.target; if (!f.classList || !f.classList.contains('qb-find')) return;
+    var o = document.querySelector('#qbAccts option[value="' + CSS.escape(f.value) + '"]'); if (!o) return;
+    var sel = f.parentNode.querySelector('select'); sel.value = o.getAttribute('data-id');
+    var tr = f.closest('tr'); tr.classList.remove('is-todo', 'is-sugg'); f.value = '';
+  });
+  document.addEventListener('change', function (e) {
+    if (e.target.tagName === 'SELECT' && e.target.closest('.qb-map')) { var tr = e.target.closest('tr'); tr.classList.toggle('is-todo', !e.target.value); tr.classList.remove('is-sugg'); }
+  });
+  </script>
   <div class="form-actions">
 <?php if ($ok): ?>
     <button class="btn" type="submit" name="action" value="qb_import">Import <?= number_format(count($check['txns'])) ?> vouchers as posted</button>

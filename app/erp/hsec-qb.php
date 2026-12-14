@@ -438,6 +438,101 @@ function hsec_qb_suggest(array $qbNames, array $posting): array
     return $out;
 }
 
+// Suggestions for QuickBooks accounts that have no remembered or same-name match (hassan, 2026-12-14: "give a
+// suggestion if it's a supplier etc."). Uses the names of HSEC suppliers, employees and projects, keywords (bank,
+// cash, tax, salary, rent ...) and word overlap with the HSEC account names. Returns qb => ['id', 'why'].
+// A suggestion is only a pre-filled choice: the admin sees "Suggested" and can change it before importing.
+function hsec_qb_hints(array $qbNames, array $posting, array $txns): array
+{
+    $words = function (string $v): array {
+        $v = mb_strtolower((string) preg_replace('/[^\p{L}\p{N}]+/u', ' ', $v));
+        return array_values(array_filter(explode(' ', $v), fn($w) => mb_strlen($w) >= 3 && !in_array($w, ['the', 'and', 'for', 'pvt', 'ltd', 'limited', 'private', 'co'], true)));
+    };
+    $find = function (string $re) use ($posting): string {
+        foreach ($posting as $id => $a) {
+            if (preg_match($re, $a['name'])) {
+                return (string) $id;
+            }
+        }
+        return '';
+    };
+    $best = function (array $w, ?string $only = null) use ($posting, $words): string {
+        $top = ''; $score = 0.0;
+        foreach ($posting as $id => $a) {
+            if ($only !== null && !preg_match($only, $a['name'])) {
+                continue;
+            }
+            $aw = $words($a['name']);
+            if (!$aw || !$w) {
+                continue;
+            }
+            $hit = count(array_intersect($w, $aw));
+            $sc = $hit / max(count($w), 1) + $hit / max(count($aw), 1) / 4;
+            if ($hit && $sc > $score) {
+                [$top, $score] = [(string) $id, $sc];
+            }
+        }
+        return $score >= 0.5 || ($only !== null && $top !== '') ? $top : '';
+    };
+    $names = function (string $coll): array {
+        $out = [];
+        foreach (hsec_db()->query("SELECT data FROM hsec_docs WHERE coll = " . hsec_db()->quote($coll) . " AND data IS NOT NULL") as $r) {
+            $n = mb_strtolower(trim((string) (json_decode($r['data'], true)['name'] ?? '')));
+            if ($n !== '') {
+                $out[$n] = true;
+            }
+        }
+        return $out;
+    };
+    $vendors = $names('vendors');
+    $staff = $names('employees');
+    $projects = $names('projects');
+    $side = [];
+    foreach ($txns as $t) {
+        foreach ($t['lines'] as $l) {
+            $side[$l['qb']] = ($side[$l['qb']] ?? 0) + $l['debit'] - $l['credit'];
+        }
+    }
+    $creditors = $find('/trade creditors|creditors|accounts payable|trade payable|payable.*suppl/i');
+    $staffAdv = $find('/advances? (to|against) (employees?|staff)|(employee|staff) advances?|loans? to (employees?|staff)/i');
+    $receivable = $find('/trade (debtors|receivables?)|accounts receivable|debtors/i');
+    $out = [];
+    foreach ($qbNames as $qb) {
+        $leaf = trim((string) preg_replace('/^.*:/', '', $qb));
+        $low = mb_strtolower($leaf);
+        $w = $words($leaf);
+        $id = ''; $why = '';
+        if (isset($vendors[$low]) && $creditors !== '') {
+            [$id, $why] = [$creditors, 'same name as an HSEC supplier'];
+        } elseif (isset($staff[$low]) && $staffAdv !== '') {
+            [$id, $why] = [$staffAdv, 'same name as an HSEC employee'];
+        } elseif (preg_match('/receivable|debtor/i', $leaf) && $receivable !== '') {
+            [$id, $why] = [$receivable, 'receivable'];
+        } elseif (preg_match('/payable|creditor/i', $leaf) && ($id = $best($w, '/payable|creditor/i')) !== '') {
+            $why = 'payable';
+        } elseif (preg_match('/\b(bank|hbl|mcb|ubl|abl|meezan|alfalah|askari|allied|faysal|habib|soneri|js)\b/i', $leaf) && ($id = $best($w, '/bank/i')) !== '') {
+            $why = 'bank account';
+        } elseif (preg_match('/petty|cash/i', $leaf) && ($id = $find('/petty cash|cash in hand|cash/i')) !== '') {
+            $why = 'cash';
+        } elseif (preg_match('/tax|wht|gst|fed\b/i', $leaf) && ($id = $best($w, '/tax/i')) !== '') {
+            $why = 'tax';
+        } elseif (preg_match('/salar|wage|payroll/i', $leaf) && ($id = $best($w, '/salar|wage/i')) !== '') {
+            $why = 'salaries';
+        } elseif (($id = $best($w)) !== '') {
+            $why = 'similar name';
+        } elseif (isset($projects[$low]) || preg_match('/project/i', $leaf)) {
+            $why = 'looks like a project: its receivable, revenue or cost account';
+        } elseif (preg_match('/contractor|carpenter|travels?|traders?|enterprises?|electric|motors?|printers?|services|solutions|engineering|works|hardware|logistics|insurance|agency|shipping|furniture|paints?/i', $leaf) && $creditors !== '') {
+            [$id, $why] = [$creditors, 'looks like a supplier'];
+        } else {
+            $why = 'a person or business: supplier → creditors, staff → employee advances';
+        }
+        $d = $side[$qb] ?? 0;
+        $out[$qb] = ['id' => $id, 'why' => $why, 'side' => abs($d) < 0.5 ? 'nets to zero' : ($d > 0 ? 'mostly debit' : 'mostly credit')];
+    }
+    return $out;
+}
+
 // HSEC voucher type for a QuickBooks transaction type.
 function hsec_qb_vtype(string $type, array $lines): array
 {
