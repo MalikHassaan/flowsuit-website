@@ -637,18 +637,21 @@ if (-not $Run) {
     $act = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $me + '" -Run')
     # Runs at sign-in and when the laptop is unlocked or woken, plus a daily time as a fallback; the script itself
     # does the work only once per day.
-    $trg = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME), (New-ScheduledTaskTrigger -Daily -At '9:00 AM'))
+    # Every 30 minutes while the laptop is on (hassan 2026-12-14: the 9:00 AM-only task never ran); the script itself
+    # works only once a day, so in practice it runs soon after the laptop is first used each day.
+    $every = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 30) -RepetitionDuration (New-TimeSpan -Days 3650)
+    $trg = @((New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME), $every)
     try {
         $cls = Get-CimClass -Namespace 'Root/Microsoft/Windows/TaskScheduler' -ClassName 'MSFT_TaskSessionStateChangeTrigger'
         $trg += New-CimInstance -CimClass $cls -Property @{ StateChange = 8 } -ClientOnly
     } catch { }
     $set = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -RunOnlyIfNetworkAvailable -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 15) -ExecutionTimeLimit (New-TimeSpan -Hours 2)
-    # Sign-in and unlock triggers need administrator rights; without them the task keeps the 9:00 AM time and a
+    # Sign-in and unlock triggers need administrator rights; without them the task keeps the 30-minute check and a
     # shortcut in the Startup folder runs it at every sign-in.
     try {
         Register-ScheduledTask -TaskName 'FlowSuit FBR ATL' -Description 'Downloads the FBR ATL and sends it to FlowSuit HSEC, once a day when the laptop is first used' -Action $act -Trigger $trg -Settings $set -Force -ErrorAction Stop | Out-Null
     } catch {
-        Register-ScheduledTask -TaskName 'FlowSuit FBR ATL' -Description 'Downloads the FBR ATL and sends it to FlowSuit HSEC, once a day when the laptop is first used' -Action $act -Trigger (New-ScheduledTaskTrigger -Daily -At '9:00 AM') -Settings $set -Force | Out-Null
+        Register-ScheduledTask -TaskName 'FlowSuit FBR ATL' -Description 'Downloads the FBR ATL and sends it to FlowSuit HSEC, once a day when the laptop is first used' -Action $act -Trigger $every -Settings $set -Force | Out-Null
         $lnk = Join-Path ([Environment]::GetFolderPath('Startup')) 'FlowSuit FBR ATL.lnk'
         $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
         $sc.TargetPath = 'powershell.exe'
@@ -665,6 +668,9 @@ $file = Join-Path $folder 'ATL.xlsx'
 $done = Join-Path $folder 'last-ok.txt'
 $today = Get-Date -Format 'yyyy-MM-dd'
 if ($Run -and (Test-Path $done) -and ((Get-Content $done -ErrorAction SilentlyContinue) -eq $today)) { exit 0 }   # already sent today
+$tried = Join-Path $folder 'last-try.txt'
+if ($Run -and (Test-Path $tried) -and ((Get-Item $tried).LastWriteTime -gt (Get-Date).AddHours(-2))) { exit 0 }   # failed less than 2 hours ago: wait
+Set-Content -Path $tried -Value (Get-Date -Format 'yyyy-MM-dd HH:mm')
 try {
     $ok = $false
     for ($try = 1; $try -le 3 -and -not $ok; $try++) {
