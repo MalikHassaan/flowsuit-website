@@ -5,7 +5,6 @@
 // Every QuickBooks transaction becomes one posted voucher, so the trial balance matches QuickBooks.
 
 const HSEC_QB_MAX_ROWS = 300000;
-const HSEC_KEEP = ['settings', 'secusers', 'accounts'];   // setup that "Clear" leaves in place
 
 function hsec_qb_db(): PDO
 {
@@ -14,17 +13,69 @@ function hsec_qb_db(): PDO
     return $db;
 }
 
-// Deletes every HSEC record except the company setup, chart of accounts and users & roles.
-// Each deletion is still written to hsec_history, so nothing is lost for good.
-function hsec_clear(array $me): int
+// Names and groups for the "Clear old records" tick list (hassan, 2026-12-14: choose what to delete, e.g. keep
+// suppliers, AMC, projects and HR). A kind of record not named here is shown by its own name under "Other".
+const HSEC_CLEAR_NAMES = [
+    'journals' => 'Vouchers (journal, bank, cash)', 'payables' => 'Supplier invoices / bills', 'receivables' => 'Customer invoices',
+    'crnotes' => 'Credit / debit notes', 'bankrecs' => 'Bank reconciliations', 'adminExp' => 'Admin expenses', 'advances' => 'Advances',
+    'vadvances' => 'Supplier advances', 'custadv' => 'Customer advances', 'paydemands' => 'Payment demands', 'chqissued' => 'Cheques issued',
+    'pcfunds' => 'Petty cash funds', 'pcslips' => 'Petty cash slips', 'pcclaims' => 'Petty cash claims', 'fatrs' => 'Fixed asset transfers',
+    'fatrpays' => 'Fixed asset payments', 'budgets' => 'Budgets', 'forecasts' => 'Forecasts', 'tbsets' => 'Trial balance sets', 'tbmaps' => 'Trial balance maps',
+    'fsnotes' => 'Financial statement notes', 'taxes' => 'Tax records', 'leases' => 'Leases', 'assets' => 'Fixed assets', 'banks' => 'Bank accounts',
+    'vendors' => 'Suppliers', 'fscustomers' => 'Customers', 'projects' => 'Projects', 'quotes' => 'Quotations', 'pos' => 'Purchase orders',
+    'requisitions' => 'Purchase requisitions', 'lcs' => 'Letters of credit', 'items' => 'Stock items', 'whs' => 'Warehouses', 'invdocs' => 'Stock documents (GRN / issues)',
+    'employees' => 'Employees', 'payroll' => 'Payroll', 'leave' => 'Leave', 'attendance' => 'Attendance', 'holidays' => 'Holidays', 'payinputs' => 'Payroll inputs',
+    'loans' => 'Staff loans', 'hractions' => 'HR actions', 'vacancies' => 'Vacancies', 'applicants' => 'Applicants', 'appraisals' => 'Appraisals', 'training' => 'Training',
+    'positions' => 'Positions', 'orgunits' => 'Departments / org units', 'fsstaff' => 'Staff', 'fsbranches' => 'Branches', 'fsrectypes' => 'Monthly expense types',
+];
+const HSEC_CLEAR_NEVER = ['settings', 'secusers', 'accounts', 'audit'];
+
+function hsec_clear_group(string $c): string
 {
+    if (preg_match('/^amc|amc$|^units?$|visit|contract/i', $c)) {
+        return 'AMC';
+    }
+    if (in_array($c, ['vendors', 'fscustomers', 'projects', 'quotes', 'pos', 'requisitions', 'lcs', 'items', 'whs', 'invdocs', 'banks', 'assets', 'leases', 'fsbranches'], true)) {
+        return 'Suppliers, customers, projects and stock';
+    }
+    if (in_array($c, ['employees', 'payroll', 'leave', 'attendance', 'holidays', 'payinputs', 'loans', 'hractions', 'vacancies', 'applicants', 'appraisals', 'training', 'positions', 'orgunits', 'fsstaff'], true)) {
+        return 'HR and payroll';
+    }
+    if (isset(HSEC_CLEAR_NAMES[$c])) {
+        return 'Accounting entries';
+    }
+    return 'Other';
+}
+
+// What could be cleared: group => [[coll, label, count], ...]
+function hsec_clear_list(): array
+{
+    $out = ['Accounting entries' => [], 'Suppliers, customers, projects and stock' => [], 'AMC' => [], 'HR and payroll' => [], 'Other' => []];
+    foreach (hsec_db()->query('SELECT coll, COUNT(*) AS n FROM hsec_docs WHERE data IS NOT NULL GROUP BY coll ORDER BY coll') as $r) {
+        $c = (string) $r['coll'];
+        if (in_array($c, HSEC_CLEAR_NEVER, true)) {
+            continue;
+        }
+        $out[hsec_clear_group($c)][] = [$c, HSEC_CLEAR_NAMES[$c] ?? ucfirst(trim((string) preg_replace('/(?<=[a-z])(?=[A-Z])/', ' ', $c))), (int) $r['n']];
+    }
+    return array_filter($out);
+}
+
+// Deletes the chosen kinds of HSEC record. The chart of accounts, company setup, users & roles and the audit log
+// are never deleted. Each deletion is still written to hsec_history, so nothing is lost for good.
+function hsec_clear(array $me, array $colls): int
+{
+    $colls = array_values(array_diff(array_unique(array_map('strval', $colls)), HSEC_CLEAR_NEVER));
+    if (!$colls) {
+        return 0;
+    }
     $db = hsec_db();
     $db->exec('BEGIN IMMEDIATE');
     try {
         $v = (int) $db->query('SELECT COALESCE(MAX(ver), 0) FROM hsec_docs')->fetchColumn();
-        $marks = implode(',', array_fill(0, count(HSEC_KEEP), '?'));
-        $st = $db->prepare("SELECT coll, id, data FROM hsec_docs WHERE data IS NOT NULL AND coll NOT IN ($marks)");
-        $st->execute(HSEC_KEEP);
+        $marks = implode(',', array_fill(0, count($colls), '?'));
+        $st = $db->prepare("SELECT coll, id, data FROM hsec_docs WHERE data IS NOT NULL AND coll IN ($marks)");
+        $st->execute($colls);
         $n = 0;
         foreach ($st->fetchAll() as $r) {
             hsec_put($db, $me, $r['coll'], $r['id'], null, $r['data'], ++$v);
@@ -509,8 +560,20 @@ function hsec_qb_action(array $me, string $action): ?string
         if (trim((string) ($_POST['confirm'] ?? '')) !== 'CLEAR') {
             throw new RuntimeException('Type CLEAR to confirm.');
         }
-        $n = hsec_clear($me);
-        return 'Cleared ' . number_format($n) . ' old records. The chart of accounts, companies and users & roles are kept.';
+        $pick = array_filter((array) ($_POST['colls'] ?? []), 'is_string');
+        if (!$pick) {
+            throw new RuntimeException('Tick at least one kind of record to delete. Nothing was deleted.');
+        }
+        $names = [];
+        foreach (hsec_clear_list() as $items) {
+            foreach ($items as [$c, $label]) {
+                if (in_array($c, $pick, true)) {
+                    $names[] = $label;
+                }
+            }
+        }
+        $n = hsec_clear($me, $pick);
+        return 'Deleted ' . number_format($n) . ' records (' . implode(', ', $names) . '). Everything else is kept.';
     }
     if ($action === 'qb_check') {
         $companies = hsec_companies();
