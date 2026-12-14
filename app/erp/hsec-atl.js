@@ -6,7 +6,7 @@
 //  * for people who can edit, re-saves a supplier whose stored WHT % no longer matches its filer status, so the
 //    supplier form shows the right rate (payments already work it out from the filer status when they are made).
 (function () {
-  /* global Store, MODS, special, TAB_HOME, render, whtFor, F */
+  /* global Store, MODS, special, TAB_HOME, render, whtFor, F, S, openForm */
   var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); };
   var safe = function (f, d) { try { var v = f(); return v === undefined ? d : v; } catch (e) { return d; } };
   var TAB = "atlcheck", B = window.FS_BRIDGE || {}, API = (B.api || "/erp/m/hsec/api") + "/atl";
@@ -102,9 +102,19 @@
     go(0);
   }
 
+  var flt = "", fq = "";
+  var FLT = { all: "All suppliers", filer: "Filers", non: "Non-filers", fix: "NTN / CNIC missing or wrong", wait: "Not checked yet" };
+  var TYPE_L = { "Company": "Company (Pvt Ltd)", "Individual or AOP": "Sole proprietor / AOP" };
+  function canEdit() { return safe(function () { return !!(Store.data && Store.data.vendors); }, false); }
+  function keyOf(t) { var d = String(t || "").replace(/\D+/g, ""); return d.length === 13 ? d : d.length === 7 || d.length === 8 ? d.slice(0, 7) : ""; }
+  function vendList() {
+    return ((Store.data && Store.data.vendors) || []).map(function (v) {
+      var t = String(v.ntn || "").trim(), k = keyOf(t);
+      return { v: v, st: !t ? "none" : !k ? "bad" : v.filer === "Yes" ? "filer" : v.filer === "No" ? "non" : "wait" };
+    }).sort(function (a, b) { return String(a.v.name || "").localeCompare(String(b.v.name || "")); });
+  }
   function view() {
     if (!st) { load(); return "<div class=\"panel empty\" data-fsatl>Reading the last FBR ATL check…</div>"; }
-    var c = st.counts || {}, card = function (l, v, cls) { return "<div class=\"kpi" + (cls ? " " + cls : "") + "\"><span>" + l + "</span><b>" + v + "</b></div>"; };
     var head = st.at
       ? "<b>Last checked " + esc(st.at) + "</b> against " + Number(st.rows || 0).toLocaleString() + " NTNs on the FBR Active Taxpayer List (" + esc(st.source || "") + ")."
       : "<b>Not checked yet.</b> The server downloads the list from FBR once a day.";
@@ -118,28 +128,36 @@
       (st.laptop ? "(set up; making a new script switches the old one off). " : "(not set up). ") +
       "FBR turns the hosting server away, so a laptop in Pakistan downloads the list once a day, the first time it is used, and sends it here. " +
       "<button class=\"btn\" id=\"fsAtlScript\">Download laptop script</button></div>" : "";
-    var rows = [], none = [], bad = [], R = st.results || {}, V = {};
-    ((Store.data && Store.data.vendors) || []).forEach(function (v) { V[v.id] = v; });
-    Object.keys(R).forEach(function (id) {
-      var r = R[id], v = V[id] || {};
-      if (r.on === null) { var typed = r.ntn || v.ntn || ""; (typed ? bad : none).push(esc(r.name || v.name || id) + (typed ? " (<i>" + esc(typed) + "</i>)" : "")); return; }
-      var rate = v.whtSec ? safe(function () { return whtFor(v); }, null) : null;
-      rows.push([r.on ? 1 : 0, r.name || v.name || "", "<tr><td>" + esc(r.name || v.name || "") + "</td><td>" + esc(r.ntn) + "</td><td>" +
-        (r.on ? "<span style=\"color:#0f997b;font-weight:600\">Filer</span>" : "<span style=\"color:#c8202f;font-weight:600\">Non-filer</span>") + "</td><td>" + esc(v.whtSec || "") + "</td><td class=\"num\">" +
-        (rate === null || rate === undefined ? "" : rate + "%") + "</td></tr>"]);
-    });
-    rows.sort(function (a, b) { return a[0] - b[0] || String(a[1]).localeCompare(String(b[1])); });
-    var table = rows.length ? "<h3>Suppliers</h3><div class=\"panel tw\"><table><thead><tr><th>Supplier</th><th>NTN / CNIC</th><th>FBR ATL</th><th>WHT section</th><th class=\"num\">WHT rate now</th></tr></thead><tbody>" +
-      rows.map(function (r) { return r[2]; }).join("") + "</tbody></table></div>" : (st.results ? "" : "<p class=\"muted\">Supplier lines are shown to people who can edit HSEC.</p>");
-    var miss = none.length ? "<div class=\"panel\" style=\"border-left:4px solid #d08a00;padding:10px 14px;margin:10px 0\"><b>" + none.length + " suppliers have no NTN or CNIC</b>, so they cannot be checked and keep their current status: " + none.join(", ") + ". Add the NTN on the supplier.</div>" : "";
-    if (bad.length) miss += "<div class=\"panel\" style=\"border-left:4px solid #d08a00;padding:10px 14px;margin:10px 0\"><b>" + bad.length + " suppliers have an NTN that is not 7 digits (1234567 or 1234567-8) or a 13-digit CNIC</b>, so they cannot be checked: " + bad.join(", ") + ". Correct it on the supplier.</div>";
+    var list = vendList(), n = { all: list.length, filer: 0, non: 0, none: 0, bad: 0, wait: 0 };
+    list.forEach(function (x) { n[x.st]++; });
+    if (!flt) flt = n.none + n.bad ? "fix" : "all";
+    var cardB = function (key, l, v, cls) {
+      return "<button type=\"button\" class=\"kpi fsAtlCard" + (cls ? " " + cls : "") + "\" data-flt=\"" + key + "\" style=\"text-align:left;cursor:pointer;font:inherit;" +
+        (flt === key ? "outline:2px solid #1F6FB8;outline-offset:-2px" : "") + "\"><span>" + l + "</span><b>" + v + "</b></button>";
+    };
+    var cards = "<div class=\"kpis\">" + cardB("all", "All suppliers", n.all) + cardB("filer", "Filers (on the ATL)", n.filer) +
+      cardB("non", "Non-filers", n.non, n.non ? "warn" : "") + cardB("fix", "NTN / CNIC missing or wrong", n.none + n.bad, n.none + n.bad ? "warn" : "") +
+      (n.wait ? cardB("wait", "Not checked yet", n.wait) : "") + "</div>";
+    var shown = list.filter(function (x) { return flt === "all" || x.st === flt || (flt === "fix" && (x.st === "none" || x.st === "bad")); });
+    var ql = String(fq || "").toLowerCase();
+    if (ql) shown = shown.filter(function (x) { return (x.v.name + " " + (x.v.ntn || "") + " " + (x.v.entity || "")).toLowerCase().indexOf(ql) >= 0; });
+    var badge = { filer: ["Filer", "#0f997b"], non: ["Non-filer", "#c8202f"], none: ["No NTN / CNIC", "#b07600"], bad: ["NTN / CNIC not valid", "#b07600"], wait: ["Not checked yet", "#5b6b7f"] };
+    var table = "<div style=\"display:flex;gap:10px;align-items:center;margin:14px 0 6px\"><h3 style=\"margin:0\">" + esc(FLT[flt] || "Suppliers") + " (" + shown.length + ")</h3>" +
+      "<input id=\"fsAtlF\" placeholder=\"Filter by name or NTN\" value=\"" + esc(fq) + "\" style=\"margin-left:auto;width:220px\"></div>" +
+      "<div class=\"panel tw\"><table><thead><tr><th>Supplier</th><th>Company</th><th>Type</th><th>NTN / CNIC</th><th>FBR ATL</th><th>WHT section</th><th class=\"num\">WHT rate</th><th></th></tr></thead><tbody>" +
+      (shown.length ? shown.map(function (x) {
+        var v = x.v, bd = badge[x.st], rate = v.whtSec ? safe(function () { return whtFor(v); }, null) : null;
+        return "<tr><td>" + esc(v.name || "") + "</td><td>" + esc(v.entity || "") + "</td><td>" + esc(TYPE_L[v.vtype] || v.vtype || "") + "</td><td>" + esc(v.ntn || "") + "</td><td><span style=\"color:" + bd[1] + ";font-weight:600\">" + bd[0] + "</span></td><td>" +
+          esc(v.whtSec || "") + "</td><td class=\"num\">" + (rate === null || rate === undefined ? "" : rate + "%") + "</td><td>" +
+          (st.admin || canEdit() ? "<button class=\"btn sm\" data-fsatledit=\"" + esc(v.id) + "\">Edit</button>" : "") + "</td></tr>";
+      }).join("") : "<tr><td colspan=\"8\" class=\"muted\">No suppliers here.</td></tr>") + "</tbody></table></div>";
     return "<div data-fsatl>" + "<p>" + head + "</p>" + err + run +
-      (st.at ? "<div class=\"kpis\">" + card("Filers (on the ATL)", c.filer || 0) + card("Non-filers", c.non || 0, c.non ? "warn" : "") + card("No NTN", c.none || 0, c.none ? "warn" : "") + card("Changed at the last check", c.changed || 0) + "</div>" : "") +
+      cards +
       "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Search the ATL</b> by NTN or, for a sole proprietor, CNIC: " +
       "<input id=\"fsAtlQ\" placeholder=\"1234567-8 or 35202-1234567-1\" style=\"width:220px\"> <button class=\"btn\" id=\"fsAtlFind\">Search</button>" +
       "<div id=\"fsAtlAns\" style=\"margin-top:6px\"></div></div>" +
-      miss + table + "<p>" + btn + "</p>" + lap +
-      "<p class=\"muted\">A supplier not found on the list is set to Non-filer, and its withholding rate becomes the section rate × the non-filer multiple in Setup › Tax rates. NTNs are matched on their first 7 digits; a CNIC on all 13.</p></div>";
+      table + "<p>" + btn + "</p>" + lap +
+      "<p class=\"muted\">A company (Pvt Ltd) is checked by its 7-digit NTN; a sole proprietor by the 13-digit CNIC. A supplier not on the list is a Non-filer, and its withholding rate becomes the section rate × the non-filer multiple in Setup › Tax rates.</p></div>";
   }
 
   function find() {
@@ -148,6 +166,12 @@
     out.textContent = "Searching…";
     lookup(q.value.trim()).then(function (j) { out.innerHTML = said(j); });
   }
+  document.addEventListener("input", function (e) {
+    if (!e.target || e.target.id !== "fsAtlF") return;
+    fq = e.target.value; var pos = e.target.selectionStart;
+    safe(function () { render(); });
+    var f = document.getElementById("fsAtlF"); if (f) { f.focus(); try { f.setSelectionRange(pos, pos); } catch (x) {} }
+  });
   document.addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target && e.target.id === "fsAtlQ") { e.preventDefault(); find(); } });
 
   // Supplier form: when an NTN / CNIC is typed, show the FBR name and status, set "Active taxpayer (ATL)?" and fill an
@@ -168,6 +192,8 @@
       if (!j || j.error) return;
       var fl = document.getElementById("f_filer"), nm = document.getElementById("f_name");
       if (fl && fl.value !== (j.found ? "Yes" : "No")) { fl.value = j.found ? "Yes" : "No"; fl.dispatchEvent(new Event("change", { bubbles: true })); }
+      var ty = document.getElementById("f_vtype"), want = j.key.length === 13 ? "Individual or AOP" : /\b(PVT|PRIVATE|LTD|LIMITED)\b/i.test(j.name || "") ? "Company" : "";
+      if (ty && want && ty.value !== want) { ty.value = want; ty.dispatchEvent(new Event("change", { bubbles: true })); }
       if (nm && !nm.value.trim() && j.name) { nm.value = j.name; nm.dispatchEvent(new Event("input", { bubbles: true })); }
     });
   }
@@ -181,6 +207,10 @@
 
   document.addEventListener("click", function (e) {
     if (e.target && e.target.closest && e.target.closest("#fsAtlFind")) { e.preventDefault(); find(); return; }
+    var cd = e.target && e.target.closest ? e.target.closest(".fsAtlCard") : null;
+    if (cd) { e.preventDefault(); flt = cd.getAttribute("data-flt"); safe(function () { render(); }); return; }
+    var ed = e.target && e.target.closest ? e.target.closest("[data-fsatledit]") : null;
+    if (ed) { e.preventDefault(); var id = ed.getAttribute("data-fsatledit"); safe(function () { openForm("vendors", id); }); return; }
     var sb = e.target && e.target.closest ? e.target.closest("#fsAtlScript") : null;
     if (sb) {
       e.preventDefault(); e.stopPropagation(); sb.disabled = true;
@@ -201,6 +231,19 @@
   }, true);
 
   var done = false;
+  // Supplier form: "Supplier is a" sits just above the NTN and reads Company (Pvt Ltd) / Sole proprietor; the NTN box
+  // takes a CNIC for a sole proprietor. Stored values stay "Company" / "Individual or AOP", which the WHT rates use.
+  function formFields() {
+    var f = S.vendors.fields, ty = f.findIndex(function (x) { return x.k === "vtype"; }), nt = f.findIndex(function (x) { return x.k === "ntn"; });
+    if (nt < 0) return;
+    f[nt].l = "NTN, or CNIC for a sole proprietor";
+    f[nt].hint = "Company (Pvt Ltd): 7-digit NTN, e.g. 1234567-8. Sole proprietor: 13-digit CNIC, e.g. 35202-1234567-1. The name and filer status are fetched from the FBR Active Taxpayer List.";
+    if (ty < 0) return;
+    var t = f.splice(ty, 1)[0];
+    t.o = [["Company", "Company (Pvt Ltd / Ltd)"], ["Individual or AOP", "Sole proprietor / individual / AOP (partnership)"]];
+    nt = f.findIndex(function (x) { return x.k === "ntn"; });
+    f.splice(nt, 0, t);
+  }
   function init() {
     if (done) return true;
     if (typeof MODS === "undefined" || typeof special !== "function" || typeof Store === "undefined") return false;
@@ -214,6 +257,7 @@
     if (typeof TAB_HOME !== "undefined") TAB_HOME[TAB] = home;
     var old = special;
     special = function (tab) { return tab === TAB ? safe(view, "<div class=\"panel empty\">Could not show the ATL check.</div>") : old.apply(this, arguments); };
+    safe(formFields);
     done = true;
     // Starts the daily check on the server when it is due (the server ignores this otherwise), then reads the result.
     call("POST", {}).then(function () { setTimeout(load, 2000); });
