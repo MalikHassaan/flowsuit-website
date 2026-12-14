@@ -594,6 +594,16 @@ function hsec_qb_match(array $projects, string $name): ?string
     return count($cu) === 1 ? $cu[0]['id'] : null;
 }
 
+// The name shown on a voucher line: the last part of QuickBooks' "Customer:Job" without a leading code such as
+// "HSEC - 007 ", so "HSEC - 007 PUNJAB TRANSPORT" shows as "PUNJAB TRANSPORT".
+function hsec_qb_short(string $name): string
+{
+    $parts = array_values(array_filter(array_map('trim', explode(':', $name)), 'strlen'));
+    $s = (string) (end($parts) ?: trim($name));
+    $t = trim((string) preg_replace('/^[\p{L}&.]{2,10}\s*-\s*\d+\s*[-:.]?\s*/u', '', $s));
+    return $t !== '' ? $t : $s;
+}
+
 // Writes the parsed transactions as posted vouchers for one company. Ids come from the QuickBooks
 // transaction, so loading the same report again changes nothing.
 function hsec_qb_import(array $me, array $parsed, string $entity, array $mapping): array
@@ -646,12 +656,12 @@ function hsec_qb_import(array $me, array $parsed, string $entity, array $mapping
             // account (e.g. Trade creditors), the line keeps that QuickBooks name as its party, so the detail survives.
             $lines = array_map(fn($l) => ['account' => $mapping[$l['qb']], 'debit' => hsec_qb_amount($l['debit']),
                 'credit' => hsec_qb_amount($l['credit']), 'desc' => $l['memo'],
-                'party' => $l['name'] !== '' ? $l['name'] : ($merged[$l['qb']] ?? '')], $t['lines']);
+                'party' => $l['name'] !== '' ? hsec_qb_short($l['name']) : ($merged[$l['qb']] ?? '')], $t['lines']);
             $memo = '';
             $payee = '';
             foreach ($t['lines'] as $l) {
                 $memo = $memo !== '' ? $memo : $l['memo'];
-                $payee = $payee !== '' ? $payee : $l['name'];
+                $payee = $payee !== '' ? $payee : hsec_qb_short($l['name']);
             }
             // the voucher goes to a project when its lines name exactly one of the company's projects
             $pids = [];
