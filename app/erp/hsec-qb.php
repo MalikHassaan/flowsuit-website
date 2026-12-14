@@ -526,6 +526,14 @@ function hsec_qb_import(array $me, array $parsed, string $entity, array $mapping
                 $next[$m[1]] = max($next[$m[1]] ?? 0, (int) $m[2]);
             }
         }
+        $posting = hsec_posting_accounts();
+        $merged = [];
+        foreach ($mapping as $qb => $aid) {
+            $leaf = trim((string) preg_replace('/^.*:/', '', $qb));
+            if (mb_strtolower($leaf) !== mb_strtolower((string) ($posting[$aid]['name'] ?? ''))) {
+                $merged[$qb] = $leaf;
+            }
+        }
         $v = (int) $db->query('SELECT COALESCE(MAX(ver), 0) FROM hsec_docs')->fetchColumn();
         $done = $same = $kept = $linked = 0;
         $seen = [];
@@ -539,8 +547,11 @@ function hsec_qb_import(array $me, array $parsed, string $entity, array $mapping
             $oldJson = hsec_old($db, 'journals', $id);
             [$vtype, $prefix] = hsec_qb_vtype($t['type'], $t['lines']);
             $old = $oldJson === null ? null : json_decode($oldJson, true);
+            // When a QuickBooks account kept per person or job (e.g. "Ali Carpenter") is matched to a general HSEC
+            // account (e.g. Trade creditors), the line keeps that QuickBooks name as its party, so the detail survives.
             $lines = array_map(fn($l) => ['account' => $mapping[$l['qb']], 'debit' => hsec_qb_amount($l['debit']),
-                'credit' => hsec_qb_amount($l['credit']), 'desc' => $l['memo'], 'party' => $l['name']], $t['lines']);
+                'credit' => hsec_qb_amount($l['credit']), 'desc' => $l['memo'],
+                'party' => $l['name'] !== '' ? $l['name'] : ($merged[$l['qb']] ?? '')], $t['lines']);
             $memo = '';
             $payee = '';
             foreach ($t['lines'] as $l) {
