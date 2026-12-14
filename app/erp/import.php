@@ -88,8 +88,9 @@ function erp_read_csv(string $path, int $limit = ERP_MAX_ROWS + 50): array
     return $grid;
 }
 
-// Minimal .xlsx reader: first worksheet, values only. Avoids pulling in a large library.
-function erp_read_xlsx(string $path, int $limit = ERP_MAX_ROWS + 50): array
+// Minimal .xlsx reader: one worksheet (the first unless $sheetNo says otherwise), values only. Avoids pulling in a
+// large library. A $sheetNo past the last sheet returns null.
+function erp_read_xlsx(string $path, int $limit = ERP_MAX_ROWS + 50, int $sheetNo = 0): ?array
 {
     if (!class_exists('ZipArchive')) {
         throw new RuntimeException('This server cannot read .xlsx files. Save the report as .csv and upload that.');
@@ -122,8 +123,12 @@ function erp_read_xlsx(string $path, int $limit = ERP_MAX_ROWS + 50): array
     $sheetFile = 'xl/worksheets/sheet1.xml';
     $wb = $read('xl/workbook.xml');
     $rels = $read('xl/_rels/workbook.xml.rels');
-    if ($wb && $rels && isset($wb->sheets->sheet[0])) {
-        $rid = (string) $wb->sheets->sheet[0]->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships')['id'];
+    if ($sheetNo > 0 && !($wb && isset($wb->sheets->sheet[$sheetNo]))) {
+        $zip->close();
+        return null;
+    }
+    if ($wb && $rels && isset($wb->sheets->sheet[$sheetNo])) {
+        $rid = (string) $wb->sheets->sheet[$sheetNo]->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships')['id'];
         foreach ($rels->Relationship as $rel) {
             if ((string) $rel['Id'] === $rid) {
                 $target = ltrim((string) $rel['Target'], '/');

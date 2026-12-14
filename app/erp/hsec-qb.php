@@ -239,11 +239,33 @@ function hsec_qb_account(string $v): array
 // Reads the Journal report into transactions. Works with QuickBooks Desktop (Trans #, Type, Date,
 // Num, Name, Memo, Account, Debit, Credit) and QuickBooks Online (Date, Transaction Type, Num, Name,
 // Memo/Description, Account, Debit, Credit) exports, as .xlsx or .csv.
-function hsec_qb_parse(string $path, string $name, string $dateOrder): array
+function hsec_qb_parse(string $path, string $name, string $dateOrder, string $upto = ''): array
 {
     $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
     if ($ext === 'xlsx') {
-        $grid = erp_read_xlsx($path, HSEC_QB_MAX_ROWS);
+        // QuickBooks Desktop puts a "QuickBooks Desktop Export Tips" sheet first and the report on the next one:
+        // use the first sheet that has the Account / Debit / Credit heading.
+        $grid = [];
+        for ($n = 0; $n < 10; $n++) {
+            $g = erp_read_xlsx($path, HSEC_QB_MAX_ROWS, $n);
+            if ($g === null) {
+                break;
+            }
+            $hit = false;
+            foreach (array_slice($g, 0, 40) as $row) {
+                $h = array_map(fn($v) => strtolower(trim((string) $v)), $row);
+                if (in_array('account', $h, true) && in_array('debit', $h, true)) {
+                    $hit = true;
+                    break;
+                }
+            }
+            if ($n === 0 || $hit) {
+                $grid = $g;
+            }
+            if ($hit) {
+                break;
+            }
+        }
     } elseif ($ext === 'csv') {
         $grid = erp_read_csv($path, HSEC_QB_MAX_ROWS);
     } else {
@@ -361,7 +383,19 @@ function hsec_qb_parse(string $path, string $name, string $dateOrder): array
         throw new RuntimeException('Found the headings but no transactions under them.');
     }
 
-    $sum = ['debit' => 0.0, 'credit' => 0.0, 'lines' => 0, 'from' => null, 'to' => null];
+    // "Import up to": QuickBooks history stops the day before HSEC's own entries begin (hassan, 2026-12-14),
+    // so later transactions in the file are left out instead of being booked twice.
+    $cut = 0;
+    if ($upto !== '') {
+        $all = count($txns);
+        $txns = array_values(array_filter($txns, fn($t) => $t['date'] <= $upto));
+        $cut = $all - count($txns);
+        if (!$txns) {
+            throw new RuntimeException('No transactions in the file are on or before ' . $upto . '.');
+        }
+    }
+
+    $sum = ['debit' => 0.0, 'credit' => 0.0, 'lines' => 0, 'from' => null, 'to' => null, 'cut' => $cut, 'upto' => $upto];
     $accounts = [];
     $unbalanced = [];
     foreach ($txns as $k => $t) {
@@ -638,7 +672,11 @@ function hsec_qb_action(array $me, string $action): ?string
         }
         $order = in_array($_POST['dates'] ?? '', ['dmy', 'mdy'], true) ? $_POST['dates'] : 'auto';
         hsec_qb_drop();
-        hsec_qb_stash(hsec_qb_parse($up['tmp_name'], (string) $up['name'], $order), $entity, mb_substr(basename((string) $up['name']), 0, 120));
+        $upto = trim((string) ($_POST['upto'] ?? ''));
+        if ($upto !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $upto)) {
+            throw new RuntimeException('Choose a proper "Import up to" date, or leave it empty.');
+        }
+        hsec_qb_stash(hsec_qb_parse($up['tmp_name'], (string) $up['name'], $order, $upto), $entity, mb_substr(basename((string) $up['name']), 0, 120));
         return null;
     }
     if ($action === 'qb_cancel') {

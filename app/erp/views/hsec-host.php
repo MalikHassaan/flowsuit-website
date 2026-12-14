@@ -33,6 +33,9 @@
     <span><b><?= number_format($s['debit'], 2) ?></b>total debit</span>
     <span class="<?= abs($s['debit'] - $s['credit']) < 0.01 ? 'is-ok' : 'is-bad' ?>"><b><?= number_format($s['credit'], 2) ?></b>total credit</span>
   </div>
+<?php if (!empty($s['cut'])): ?>
+  <p class="muted"><b><?= number_format($s['cut']) ?></b> later transactions in the file (after <?= e(date('j M Y', strtotime($s['upto']))) ?>) are left out.</p>
+<?php endif; ?>
 <?php if (!$ok): ?>
   <p class="erp-error"><?= count($check['unbalanced']) ?> transaction(s) do not balance, so nothing can be imported. Fix them in QuickBooks and export again.</p>
   <div class="table-scroll"><table class="data"><thead><tr><th>Date</th><th>Type</th><th>Num</th><th class="num">Debit minus credit</th></tr></thead><tbody>
@@ -78,6 +81,7 @@
       <option value="dmy">Day first (31/12/2025)</option>
       <option value="mdy">Month first (12/31/2025)</option>
     </select></label>
+    <label>Import up to (optional)<input type="date" name="upto"><small class="muted">The day before your first entry in HSEC. Later transactions in the file are left out, so nothing is booked twice.</small></label>
   </div>
   <label class="drop"><?= icon('cloud') ?><span data-file-label>Choose the Journal report (.xlsx or .csv)</span><input type="file" name="journal" accept=".xlsx,.csv" required></label>
   <button class="btn" type="submit">Check the report</button>
