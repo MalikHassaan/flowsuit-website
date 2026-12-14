@@ -140,7 +140,9 @@
     var lap = st.admin ? "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Laptop download</b> " +
       (st.laptop ? "(set up; making a new script switches the old one off). " : "(not set up). ") +
       "FBR turns the hosting server away, so a laptop in Pakistan downloads the list once a day, the first time it is used, and sends it here. " +
-      "<button class=\"btn\" id=\"fsAtlScript\">Download laptop script</button></div>" : "";
+      "<button class=\"btn\" id=\"fsAtlScript\">Download laptop script</button></div>" +
+      "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>FBR Digital Invoicing</b> Can this server reach FBR's invoicing gateway? " +
+      "<button class=\"btn\" id=\"fsDiPing\">Test FBR connection</button><div id=\"fsDiAns\" style=\"margin-top:6px\"></div></div>" : "";
     var list = vendList(), n = { all: list.length, filer: 0, non: 0, none: 0, bad: 0, wait: 0 };
     list.forEach(function (x) { n[x.st]++; });
     if (!flt) flt = n.none + n.bad ? "fix" : "all";
@@ -231,6 +233,20 @@
 
   document.addEventListener("click", function (e) {
     if (e.target && e.target.closest && e.target.closest("#fsAtlFind")) { e.preventDefault(); find(); return; }
+    var dp = e.target && e.target.closest ? e.target.closest("#fsDiPing") : null;
+    if (dp) {
+      e.preventDefault(); dp.disabled = true;
+      var out = document.getElementById("fsDiAns"); if (out) out.textContent = "Testing (up to a minute)…";
+      call("POST", { diping: true }).then(function (j) {
+        dp.disabled = false; if (!out) return;
+        if (!j || j.error) { out.innerHTML = "<span style=\"color:#c8202f\">" + esc((j && j.error) || "No answer.") + "</span>"; return; }
+        var t = (j.tries || []).map(function (x) { return esc(x.how) + ": " + (x.http ? "HTTP " + x.http : esc(x.error || "no answer")) + (x.ip ? " [" + esc(x.ip) + "]" : "") + " " + x.ms + " ms" + (x.answer ? " — " + esc(x.answer) : ""); }).join("<br>");
+        out.innerHTML = (j.reachable ? "<b style=\"color:#0f997b\">Reachable.</b> FBR's gateway answered this server, so invoices can be sent from here once FBR gives the token and lists this server's IP."
+          : "<b style=\"color:#c8202f\">Not reachable.</b> FBR turns this server away, so invoices would have to go through a computer in Pakistan.") +
+          "<div class=\"muted\" style=\"font-size:12px;margin-top:4px\">" + t + "</div>";
+      });
+      return;
+    }
     var cd = e.target && e.target.closest ? e.target.closest(".fsAtlCard") : null;
     if (cd) { e.preventDefault(); flt = cd.getAttribute("data-flt"); safe(function () { render(); }); return; }
     var ed = e.target && e.target.closest ? e.target.closest("[data-fsatledit]") : null;

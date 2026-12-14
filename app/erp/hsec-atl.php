@@ -484,6 +484,36 @@ function atl_download(string $url, string $part): void
     throw new RuntimeException('Could not download the ATL from FBR (' . implode('; ', $errs) . ').');
 }
 
+// Can this server reach FBR's Digital Invoicing gateway (hassan, 2026-12-14, before linking invoices)? Sends the
+// sandbox "validate" call with no token and no invoice: an HTTP answer (401 / 403 / 400) means the gateway is reachable,
+// a connection or TLS error means FBR turns this server away (as fbr.gov.pk does for the ATL download).
+function atl_di_ping(): array
+{
+    $url = 'https://gw.fbr.gov.pk/di_data/v1/di/validateinvoicedata_sb';
+    $out = ['url' => $url, 'tries' => []];
+    foreach (['normal' => [], 'IPv4 + TLS 1.2' => [CURLOPT_IPRESOLVE => CURL_IPRESOLVE_V4, CURLOPT_SSLVERSION => CURL_SSLVERSION_TLSv1_2,
+        CURLOPT_SSL_CIPHER_LIST => 'DEFAULT@SECLEVEL=1', CURLOPT_HTTP_VERSION => CURL_HTTP_VERSION_1_1]] as $name => $opt) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, $opt + [CURLOPT_POST => true, CURLOPT_POSTFIELDS => '{}', CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_CONNECTTIMEOUT => 20, CURLOPT_TIMEOUT => 30, CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'Accept: application/json']]);
+        $body = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+        $err = curl_error($ch);
+        $ip = (string) curl_getinfo($ch, CURLINFO_PRIMARY_IP);
+        $ms = (int) round(curl_getinfo($ch, CURLINFO_TOTAL_TIME) * 1000);
+        curl_close($ch);
+        $out['tries'][] = ['how' => $name, 'http' => $code, 'error' => $err, 'ip' => $ip, 'ms' => $ms,
+            'answer' => mb_substr(trim(strip_tags((string) $body)), 0, 160)];
+        if ($code > 0) {
+            $out['reachable'] = true;
+            break;
+        }
+    }
+    $out['reachable'] = $out['reachable'] ?? false;
+    $out['at'] = date('Y-m-d H:i');
+    return $out;
+}
+
 // Downloads the list from FBR (or the address saved in the ERP setting atl_url) and applies it.
 function atl_run(string $why): array
 {
@@ -554,6 +584,12 @@ function atl_api(array $me, string $method): void
     $in = json_decode((string) file_get_contents('php://input'), true) ?: [];
     if (!empty($in['step'])) {
         taj_json(atl_upload_step());
+    }
+    if (!empty($in['diping'])) {
+        if (!$me['is_admin']) {
+            taj_json(['error' => 'Only an admin can test the FBR connection.']);
+        }
+        taj_json(atl_di_ping());
     }
     if (!empty($in['script'])) {
         if (!$me['is_admin']) {
