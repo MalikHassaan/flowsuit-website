@@ -1,9 +1,8 @@
 <?php
-// FBR Active Taxpayer List (Sales Tax): suppliers' STRNs checked against FBR's sales tax list (hassan 2026-12-15:
+// FBR Active Taxpayer List (Sales Tax): suppliers checked against FBR's sales tax list (hassan 2026-12-15:
 // "make it for the STRN as well"). Input sales tax can only be claimed from a supplier active on this list. The laptop
 // script downloads it together with the income tax ATL and sends it to /erp/atl-upload?kind=st. The list is far smaller
-// than the income tax one, so it is read in one go into atl/lookup-st.sqlite: s (STRN digits) and t (NTN key -> STRN),
-// so a supplier's STRN can also be found from its NTN.
+// than the income tax one, so it is read in one go into atl/lookup-st.sqlite (keyed by NTN, CNIC and STRN).
 
 const ATL_ST_URL = 'https://fbr.gov.pk/Downloads/?id=77772&Type=Docs';
 const ATL_ST_MIN_ROWS = 10000;
@@ -71,8 +70,10 @@ function atl_st_rows(string $file, callable $fn): void
     }
 }
 
-// Reads an uploaded sales tax list into lookup-st.sqlite and marks every supplier. Columns are found from the heading
-// row (STRN / Registration No, NTN, Name, Business name).
+// Reads an uploaded sales tax list into lookup-st.sqlite and marks every supplier. FBR's file (2026-12-15) has the
+// headings SR | NTN | CNIC | NAME | BUSINESSNAME and no STRN at all (a newer STRN is the NTN / CNIC itself), so a
+// supplier is found by its NTN or CNIC; an STRN column, if FBR ever adds one, is also read.
+// s: k = 7-digit NTN key, 13-digit CNIC or STRN digits => n (name), strn (when the file has one).
 function atl_st_read(string $file): array
 {
     @set_time_limit(300);
@@ -82,49 +83,63 @@ function atl_st_read(string $file): array
     $db = new PDO('sqlite:' . $newf);
     $db->exec('PRAGMA journal_mode = OFF');
     $db->exec('PRAGMA synchronous = OFF');
-    $db->exec('CREATE TABLE s (k INTEGER PRIMARY KEY, ntn TEXT, n TEXT)');
-    $db->exec('CREATE TABLE t (k INTEGER PRIMARY KEY, s TEXT)');
-    $ins = $db->prepare('INSERT OR IGNORE INTO s (k, ntn, n) VALUES (?, ?, ?)');
-    $byNtn = $db->prepare('INSERT OR IGNORE INTO t (k, s) VALUES (?, ?)');
+    $db->exec('CREATE TABLE s (k INTEGER PRIMARY KEY, n TEXT, strn TEXT)');
+    $ins = $db->prepare('INSERT OR IGNORE INTO s (k, n, strn) VALUES (?, ?, ?)');
     $cols = null;
     $head = '';
     $rows = 0;
     $db->beginTransaction();
-    atl_st_rows($file, function (array $vals) use (&$cols, &$head, &$rows, $ins, $byNtn, $db) {
-        if ($cols === null || $cols['s'] < 0) {
-            $c = ['s' => -1, 'ntn' => -1, 'name' => -1, 'biz' => -1];
-            foreach ($vals as $k => $v) {
-                if ($c['s'] < 0 && preg_match('#strn|registration|reg\.? ?no#i', $v)) {
-                    $c['s'] = $k;
-                } elseif ($c['ntn'] < 0 && preg_match('#^ntn|\bntn\b#i', $v)) {
-                    $c['ntn'] = $k;
-                } elseif ($c['biz'] < 0 && preg_match('#business#i', $v)) {
-                    $c['biz'] = $k;
-                } elseif ($c['name'] < 0 && preg_match('#name#i', $v)) {
-                    $c['name'] = $k;
-                }
+    atl_st_rows($file, function (array $vals) use (&$cols, &$head, &$rows, $ins, $db) {
+        // a heading row (each sheet may repeat it): NTN / CNIC / STRN found by name
+        $c = ['s' => -1, 'ntn' => -1, 'cnic' => -1, 'name' => -1, 'biz' => -1];
+        foreach ($vals as $k => $v) {
+            $v = trim((string) $v);
+            if ($c['s'] < 0 && preg_match('#^(strn|s\.?t\.?r\.?n\.?|sales ?tax ?reg.*|registration ?(no|number)?\.?|reg\.? ?no\.?)$#i', $v)) {
+                $c['s'] = $k;
+            } elseif ($c['ntn'] < 0 && preg_match('#^ntn([ _/-]*(no|number))?\.?$#i', $v)) {
+                $c['ntn'] = $k;
+            } elseif ($c['cnic'] < 0 && preg_match('#^cnic([ _/-]*(no|number))?\.?$#i', $v)) {
+                $c['cnic'] = $k;
+            } elseif ($c['biz'] < 0 && preg_match('#^business[ _]*name$#i', $v)) {
+                $c['biz'] = $k;
+            } elseif ($c['name'] < 0 && preg_match('#^(name|taxpayer[ _]*name)$#i', $v)) {
+                $c['name'] = $k;
             }
+        }
+        if ($c['s'] >= 0 || $c['ntn'] >= 0 || $c['cnic'] >= 0) {
+            $cols = $c;
             if ($head === '') {
                 $head = implode('|', array_slice($vals, 0, 8));
             }
-            if ($c['s'] >= 0) {
-                $cols = $c;
+            return;
+        }
+        if ($cols === null) {
+            if ($head === '' && $vals) {
+                $head = implode('|', array_slice($vals, 0, 8));
             }
             return;
         }
-        $s = atl_st_key((string) ($vals[$cols['s']] ?? ''));
-        if ($s === '') {
-            return;
-        }
-        $ntn = $cols['ntn'] >= 0 ? atl_key((string) ($vals[$cols['ntn']] ?? '')) : '';
-        $name = $cols['name'] >= 0 ? (string) ($vals[$cols['name']] ?? '') : '';
-        $biz = $cols['biz'] >= 0 ? (string) ($vals[$cols['biz']] ?? '') : '';
+        $name = $cols['name'] >= 0 ? trim((string) ($vals[$cols['name']] ?? '')) : '';
+        $biz = $cols['biz'] >= 0 ? trim((string) ($vals[$cols['biz']] ?? '')) : '';
         if ($biz !== '' && strcasecmp($biz, $name) !== 0) {
             $name = $name === '' ? $biz : $name . ' / ' . $biz;
         }
-        $ins->execute([(int) $s, $ntn, $name]);
-        if ($ntn !== '') {
-            $byNtn->execute([(int) $ntn, $s]);
+        $strn = $cols['s'] >= 0 ? atl_st_key((string) ($vals[$cols['s']] ?? '')) : '';
+        $keys = [];
+        if ($cols['ntn'] >= 0 && ($k = atl_key((string) ($vals[$cols['ntn']] ?? ''))) !== '') {
+            $keys[] = $k;
+        }
+        if ($cols['cnic'] >= 0 && ($k = atl_key((string) ($vals[$cols['cnic']] ?? ''))) !== '' && strlen($k) === 13) {
+            $keys[] = $k;
+        }
+        if ($strn !== '') {
+            $keys[] = $strn;
+        }
+        if (!$keys) {
+            return;
+        }
+        foreach (array_unique($keys) as $k) {
+            $ins->execute([(int) $k, $name, $strn]);
         }
         if (++$rows % 50000 === 0) {
             $db->commit();
@@ -135,8 +150,8 @@ function atl_st_read(string $file): array
     $db = null;
     if ($rows < ATL_ST_MIN_ROWS) {
         @unlink($newf);
-        $msg = 'The sales tax list gave only ' . number_format($rows) . ' STRNs, so it is not the full list. Suppliers were not changed.'
-            . ($cols === null ? ' No STRN / Registration No column was found.' : '') . ($head !== '' ? ' Headings: ' . $head . '.' : '');
+        $msg = 'The sales tax list gave only ' . number_format($rows) . ' registered persons, so it is not the full list. Suppliers were not changed.'
+            . ($cols === null ? ' No NTN / CNIC / STRN column was found.' : '') . ($head !== '' ? ' Headings: ' . $head . '.' : '');
         file_put_contents(atl_dir() . '/st-status.json', json_encode(array_merge(atl_st_status(), ['lastError' => ['at' => date('Y-m-d H:i'), 'msg' => $msg]])));
         throw new RuntimeException($msg);
     }
@@ -147,6 +162,7 @@ function atl_st_read(string $file): array
     return $st;
 }
 
+// Looks up an NTN, CNIC or STRN on the sales tax list.
 function atl_st_find(string $q): array
 {
     static $db = null;
@@ -154,28 +170,31 @@ function atl_st_find(string $q): array
     if (!is_file($f)) {
         return ['error' => 'The sales tax list is read the next time the laptop sends the FBR lists.'];
     }
-    $db = $db ?? new PDO('sqlite:' . $f);
-    $s = atl_st_key($q);
-    $out = ['listAt' => atl_st_status()['at'] ?? null];
-    if ($s === '') {
-        return $out + ['error' => 'Type an STRN (13 digits, e.g. 17-00-1234-567-89).'];
-    }
-    $r = $db->prepare('SELECT k, ntn, n FROM s WHERE k = ?');
-    $r->execute([(int) $s]);
-    $row = $r->fetch(PDO::FETCH_NUM);
-    if (!$row && ($k = atl_key($q)) !== '' && strlen($k) === 7) {
-        // an NTN: the STRN registered against it
-        $t = $db->prepare('SELECT s FROM t WHERE k = ?');
-        $t->execute([(int) $k]);
-        if (($sv = $t->fetchColumn()) !== false) {
-            $r->execute([(int) $sv]);
-            $row = $r->fetch(PDO::FETCH_NUM);
+    if ($db === null) {
+        $db = new PDO('sqlite:' . $f);
+        $cs = array_column($db->query('PRAGMA table_info(s)')->fetchAll(PDO::FETCH_ASSOC), 'name');
+        if (!in_array('strn', $cs, true)) {   // a list read before 2026-12-15's layout fix
+            $db = null;
+            return ['error' => 'The sales tax list is read again the next time the laptop sends the FBR lists.'];
         }
     }
-    return $out + ($row ? ['found' => true, 'strn' => (string) $row[0], 'ntn' => (string) $row[1], 'name' => (string) $row[2]] : ['found' => false, 'strn' => $s]);
+    $out = ['listAt' => atl_st_status()['at'] ?? null];
+    $tries = array_values(array_unique(array_filter([atl_key($q), atl_st_key($q)])));
+    if (!$tries) {
+        return $out + ['error' => 'Type an NTN, CNIC or STRN.'];
+    }
+    $r = $db->prepare('SELECT n, strn FROM s WHERE k = ?');
+    foreach ($tries as $k) {
+        $r->execute([(int) $k]);
+        if ($row = $r->fetch(PDO::FETCH_NUM)) {
+            return $out + ['found' => true, 'name' => (string) $row[0], 'strn' => (string) $row[1]];
+        }
+    }
+    return $out + ['found' => false];
 }
 
-// Marks every supplier: stActive Yes / No by its STRN; a supplier with no STRN whose NTN is on the list gets its STRN.
+// Marks every supplier stActive Yes / No: on the list by its NTN / CNIC, or by its STRN. A supplier with no STRN gets
+// one only when FBR's file carries an STRN column.
 function atl_st_apply(): array
 {
     $db = hsec_db();
@@ -186,23 +205,21 @@ function atl_st_apply(): array
         foreach (atl_suppliers($db) as $id => $x) {
             $v = $x['v'];
             $strn = trim((string) ($v['strn'] ?? ''));
-            $hit = null;
-            if ($strn !== '') {
-                $hit = atl_st_find($strn);
-            } elseif ($x['key'] !== '' && strlen($x['key']) === 7) {
-                $hit = atl_st_find($x['key']);
-                if (empty($hit['found'])) {
-                    $n['none']++;
-                    continue;
-                }
-            } else {
+            if ($x['key'] === '' && $strn === '') {
                 $n['none']++;
                 continue;
+            }
+            $hit = $x['key'] !== '' ? atl_st_find($x['key']) : ['found' => false];
+            if (empty($hit['found']) && $strn !== '') {
+                $hit = atl_st_find($strn);
+            }
+            if (!empty($hit['error'])) {
+                throw new RuntimeException($hit['error']);
             }
             $new = $v;
             $on = !empty($hit['found']);
             $n[$on ? 'active' : 'inactive']++;
-            if ($strn === '' && $on) {
+            if ($strn === '' && $on && ($hit['strn'] ?? '') !== '') {
                 $new['strn'] = atl_st_fmt($hit['strn']);
                 $n['filled']++;
             }
