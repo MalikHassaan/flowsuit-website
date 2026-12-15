@@ -23,6 +23,7 @@
     if (ib) return ib[1];
     return t.replace(/\b(bank|limited|ltd|the|of|pvt|private)\b/g, " ").split(/\s+/).filter(Boolean).map(function (w) { return w[0]; }).join("").toUpperCase().slice(0, 5) || "BANK";
   }
+  window.FS_BANKABBR = abbr; // used by hsec-bankshort.js for the short name on the bank form
   var norm = function (s) { return str(s).toLowerCase().replace(/\b(private|pvt|limited|limted|ltd|company|co|the|\(pvt\.?\)|\(private\))\b/g, " ").replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim(); };
   function ents() { try { return ENTS().filter(function (e) { return !/^ENT\d$/.test(e) || coName(e) !== e; }); } catch (x) { return []; } }
   function lev(a, b) { var d = [], i, j; for (i = 0; i <= a.length; i++) d[i] = [i]; for (j = 0; j <= b.length; j++) d[0][j] = j;
@@ -107,7 +108,7 @@
         if (!par) throw new Error("main account 1210 is missing from the chart of accounts");
         var code = nextCode("1210"); if (!code) throw new Error("1210 has no free sub account codes");
         var gl = await addAccount(Object.assign(inheritFrom(par), { code: code, name: x.short, parent: "1210", posting: "Posting", entity: x.ent, bankName: x.bank, bankAccNo: x.acc }), "Bank list import");
-        await Store.save("banks", { bank: x.short, account: x.acc, iban: x.iban, bankName: x.bank, branchCode: x.br, branch: x.addr, entity: x.ent, type: x.type, glAcc: gl || ("a" + code), importedOn: new Date().toISOString().slice(0, 10) });
+        await Store.save("banks", { bank: x.short, short: x.short, account: x.acc, iban: x.iban, bankName: x.bank, branchCode: x.br, branch: x.addr, entity: x.ent, type: x.type, glAcc: gl || ("a" + code), importedOn: new Date().toISOString().slice(0, 10) });
         x.dup = x.short; made++;
       } catch (er) { errs.push(x.short + ": " + ((er && er.message) || er)); }
     }
