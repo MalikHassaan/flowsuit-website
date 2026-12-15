@@ -116,6 +116,21 @@
   }
 
   var flt = "", fq = "";
+  // Name match for suppliers with no NTN / CNIC: candidates from the FBR list, confirmed one by one with "Use".
+  var nm = null, nmBusy = false, nmPct = 0, nmMsg = "";
+  function nameMatch(restart) {
+    nmBusy = true; nmMsg = ""; safe(function () { render(); });
+    call("POST", { namematch: true, restart: !!restart }).then(function (j) {
+      if (!j || j.error) { nmBusy = false; nmMsg = (j && j.error) || "No answer from the server."; safe(function () { render(); }); return; }
+      nm = j.hits || {}; nmPct = j.pct || 0;
+      if (!j.done) { safe(function () { render(); }); nameMatch(false); return; }
+      nmBusy = false;
+      var found = Object.keys(nm).length;
+      nmMsg = found + " of " + (j.asked || 0) + " suppliers without an NTN have a name on the FBR list. Check each match and press Use." + (j.filled ? " FBR names added to " + j.filled + " suppliers that already had an NTN." : "");
+      safe(function () { render(); });
+    });
+  }
+  function nmFmt(k) { return k.length === 13 ? k.slice(0, 5) + "-" + k.slice(5, 12) + "-" + k.slice(12) : k; }
   var FLT = { all: "All suppliers", filer: "Filers", non: "Non-filers", fix: "NTN / CNIC missing or wrong", wait: "Not checked yet" };
   var TYPE_L = { "Company": "Company (Pvt Ltd)", "Individual or AOP": "Sole proprietor / AOP" };
   function canEdit() { return safe(function () { return !!(Store.data && Store.data.vendors); }, false); }
@@ -162,7 +177,10 @@
       "<div class=\"panel tw\"><table><thead><tr><th>Supplier</th><th>Company</th><th>Type</th><th>NTN / CNIC</th><th>FBR ATL</th><th>WHT section</th><th class=\"num\">WHT rate</th><th></th></tr></thead><tbody>" +
       (shown.length ? shown.map(function (x) {
         var v = x.v, bd = badge[x.st], rate = v.whtSec ? safe(function () { return whtFor(v); }, null) : null;
-        return "<tr><td>" + esc(v.name || "") + (v.fbrName && nameOf(v.fbrName).toLowerCase() !== String(v.name || "").toLowerCase() ? "<div class=\"muted\" style=\"font-size:12px\">FBR: " + esc(nameOf(v.fbrName)) + "</div>" : "") + "</td><td>" + esc(v.entity || "") + "</td><td>" + esc(TYPE_L[v.vtype] || v.vtype || "") + "</td><td>" + esc(v.ntn || "") + "</td><td><span style=\"color:" + bd[1] + ";font-weight:600\">" + bd[0] + "</span></td><td>" +
+        var cand = x.st === "none" && nm && nm[v.id] ? "<div style=\"margin-top:4px\">" + nm[v.id].map(function (h) {
+          return "<div style=\"font-size:12px\">FBR: <b>" + esc(nmFmt(h[0])) + "</b> " + esc(nameOf(h[1])) + (canEdit() ? " <button class=\"btn sm\" data-fsatluse=\"" + esc(v.id + "|" + h[0] + "|" + h[1]) + "\">Use</button>" : "") + "</div>";
+        }).join("") + "</div>" : "";
+        return "<tr><td>" + esc(v.name || "") + cand + (v.fbrName && nameOf(v.fbrName).toLowerCase() !== String(v.name || "").toLowerCase() ? "<div class=\"muted\" style=\"font-size:12px\">FBR: " + esc(nameOf(v.fbrName)) + "</div>" : "") + "</td><td>" + esc(v.entity || "") + "</td><td>" + esc(TYPE_L[v.vtype] || v.vtype || "") + "</td><td>" + esc(v.ntn || "") + "</td><td><span style=\"color:" + bd[1] + ";font-weight:600\">" + bd[0] + "</span></td><td>" +
           esc(v.whtSec || "") + "</td><td class=\"num\">" + (rate === null || rate === undefined ? "" : rate + "%") + "</td><td>" +
           (st.admin || canEdit() ? "<button class=\"btn sm\" data-fsatledit=\"" + esc(v.id) + "\">Edit</button>" : "") + "</td></tr>";
       }).join("") : "<tr><td colspan=\"8\" class=\"muted\">No suppliers here.</td></tr>") + "</tbody></table></div>";
@@ -172,6 +190,10 @@
       "<select id=\"fsAtlT\" style=\"width:auto\"><option value=\"ntn\"" + (qt === "ntn" ? " selected" : "") + ">NTN</option><option value=\"cnic\"" + (qt === "cnic" ? " selected" : "") + ">CNIC (sole proprietor)</option></select> " +
       "<input id=\"fsAtlQ\" inputmode=\"numeric\" placeholder=\"" + (qt === "cnic" ? "35202-1234567-1" : "1234567-8") + "\" maxlength=\"" + (qt === "cnic" ? 15 : 9) + "\" style=\"width:170px\"> <button class=\"btn\" id=\"fsAtlFind\">Search</button>" +
       "<div id=\"fsAtlAns\" style=\"margin-top:6px\"></div></div>" +
+      (n.none && canEdit() ? "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Suppliers without an NTN / CNIC (" + n.none + ")</b>: find them on the FBR list by name. " +
+        "<button class=\"btn\" id=\"fsAtlNm\"" + (nmBusy ? " disabled" : "") + ">" + (nmBusy ? "Searching… " + nmPct + "%" : nm ? "Search again" : "Find NTNs by supplier name") + "</button>" +
+        (nmMsg ? "<div style=\"margin-top:6px\">" + esc(nmMsg) + "</div>" : "") +
+        "<div class=\"muted\" style=\"font-size:12px;margin-top:4px\">Many businesses share a name, so nothing is changed until you press Use on the right match. Matches show under each supplier in the list below (card \"No NTN\").</div></div>" : "") +
       table + "<p>" + btn + "</p>" + lap +
       "<p class=\"muted\">A company (Pvt Ltd) is checked by its 7-digit NTN; a sole proprietor by the 13-digit CNIC. A supplier not on the list is a Non-filer, and its withholding rate becomes the section rate × the non-filer multiple in Setup › Tax rates.</p></div>";
   }
@@ -272,6 +294,18 @@
           : "<b style=\"color:#c8202f\">Not reachable.</b> FBR turns this server away, so invoices would have to go through a computer in Pakistan.") +
           "<div class=\"muted\" style=\"font-size:12px;margin-top:4px\">" + t + "</div>";
       });
+      return;
+    }
+    if (e.target && e.target.closest && e.target.closest("#fsAtlNm")) { e.preventDefault(); if (!nmBusy) nameMatch(true); return; }
+    var us = e.target && e.target.closest ? e.target.closest("[data-fsatluse]") : null;
+    if (us) {
+      e.preventDefault(); us.disabled = true;
+      var p = us.getAttribute("data-fsatluse").split("|"), v = (Store.data.vendors || []).find(function (x) { return x.id === p[0]; });
+      if (!v) return;
+      var nv = Object.assign({}, v, { ntn: nmFmt(p[1]), fbrName: nameOf(p.slice(2).join("|")), filer: "Yes", atlChecked: new Date().toISOString().slice(0, 10),
+        atlNote: "Matched by name on the FBR ATL" });
+      if (p[1].length === 13) nv.vtype = "Individual or AOP"; else if (/\b(PVT|PRIVATE|LTD|LIMITED)\b/i.test(p[2] || "")) nv.vtype = "Company";
+      Promise.resolve(Store.save("vendors", nv)).then(function () { delete nm[v.id]; safe(function () { render(); }); }, function (er) { us.disabled = false; us.textContent = "Could not save"; console.warn(er); });
       return;
     }
     var cd = e.target && e.target.closest ? e.target.closest(".fsAtlCard") : null;
