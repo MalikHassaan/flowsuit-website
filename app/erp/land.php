@@ -93,16 +93,15 @@ function land_module(bool $post): void
         erp_render('land-host', ['me' => $me, 'counts' => $counts, 'empty' => true, 'errors' => []]);
         return;
     }
-    header('Content-Type: text/html; charset=utf-8');
-    header('Cache-Control: no-store');
     $flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES;
-    echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    // Sent gzip-compressed with its length, like HSEC and TAJ: the host drops large plain PHP responses (a white page).
+    erp_send_page(erp_slot_html('<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         . '<meta name="robots" content="noindex,nofollow"><title>Land Advances · FlowSuit ERP</title>'
         . '<style>' . file_get_contents(__DIR__ . '/land/land.css') . '</style></head><body><div id="app"></div>'
         . '<script>window.APP_MODE="php";window.LAND_API="/erp/m/land/api";window.LAND_CSRF=' . json_encode($_SESSION['csrf'], $flags) . ';</script>'
         . '<script>' . file_get_contents(__DIR__ . '/land/app.js') . '</script>'
         . chat_inject($me, 'taj')
-        . '</body></html>';
+        . '</body></html>'));
 }
 
 // The text of schema.sql, from the .sql itself or from the zip it came in (also the zip inside that zip).
@@ -250,13 +249,10 @@ function land_import(string $sql, array $me): array
     return $n;
 }
 
+// gzip + Content-Length (taj_json), like every other large ERP answer: the host drops big plain responses.
 function land_out($x, int $code = 200): void
 {
-    http_response_code($code);
-    header('Content-Type: application/json; charset=utf-8');
-    header('Cache-Control: no-store');
-    echo json_encode($x, JSON_UNESCAPED_UNICODE);
-    exit;
+    taj_json($x, $code);
 }
 
 // /erp/m/land/api: the stand-alone app's api.php, on the ERP session.
