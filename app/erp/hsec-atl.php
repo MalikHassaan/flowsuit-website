@@ -718,6 +718,9 @@ function atl_due(): bool
 // The answer comes first and the work goes on in the background where the server allows it.
 function atl_api(array $me, string $method): void
 {
+    if ($method === 'GET' && isset($_GET['st'])) {
+        taj_json(atl_st_find((string) $_GET['st']));
+    }
     if ($method === 'GET' && isset($_GET['q'])) {
         taj_json(atl_lookup((string) $_GET['q']));
     }
@@ -735,6 +738,7 @@ function atl_api(array $me, string $method): void
         $st['admin'] = (bool) $me['is_admin'];
         $st['laptop'] = erp_setting('atl_key') !== null;
         $st['pending'] = is_file(atl_dir() . '/scan.json') && is_file(atl_dir() . '/atl.upload');
+        $st['st'] = atl_st_status();
         taj_json($st);
     }
     $in = json_decode((string) file_get_contents('php://input'), true) ?: [];
@@ -843,6 +847,19 @@ function atl_upload(): void
     if ($n + 1 < $of) {
         taj_json(['ok' => true, 'have' => $n + 1]);
     }
+    if (($_GET['kind'] ?? '') === 'st') {
+        // the sales tax list: small enough to read in this request
+        @unlink($cnt);
+        rename($part, $dir . '/st.upload');
+        try {
+            $r = atl_st_read($dir . '/st.upload');
+            taj_json(['ok' => true, 'done' => true] + $r);
+        } catch (Throwable $ex) {
+            taj_json(['error' => $ex->getMessage()]);
+        } finally {
+            @unlink($dir . '/st.upload');
+        }
+    }
     // Last piece: the list is read in steps of a few seconds, each its own request (?step=1), so no server time
     // limit can stop it half way. The laptop calls ?step=1 until it answers done.
     @unlink($cnt);
@@ -925,6 +942,7 @@ function atl_script(string $key): string
 param([switch]$Run)
 $key = '{KEY}'
 $fbr = '{FBR}'
+$fbrSt = '{FBRST}'
 $up = 'https://{HOST}/erp/atl-upload'
 $folder = Join-Path $env:LOCALAPPDATA 'FlowSuit ATL'
 New-Item -ItemType Directory -Force -Path $folder | Out-Null
@@ -1025,6 +1043,34 @@ try {
             $res = @{ more = $true }
         }
     } while ($res.more)
+    # The sales tax list (STRNs), on its own: a failure here is noted but does not undo the income tax check.
+    $stFile = Join-Path $folder 'ATL-ST.xlsx'
+    try {
+        Invoke-WebRequest -Uri $fbrSt -OutFile $stFile -UseBasicParsing -TimeoutSec 1800 -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
+        $slen = (Get-Item $stFile).Length
+        $rd = [IO.File]::OpenRead($stFile); $sh = New-Object byte[] 2; [void]$rd.Read($sh, 0, 2); $rd.Close()
+        if ($slen -lt 100KB -or $sh[0] -ne 80 -or $sh[1] -ne 75) { throw ('FBR did not send the sales tax Excel list (got ' + [math]::Round($slen / 1KB) + ' KB).') }
+        $sid = [guid]::NewGuid().ToString('N')
+        $sof = [int][math]::Ceiling($slen / $chunk)
+        $fs = [IO.File]::OpenRead($stFile)
+        try {
+            $buf = New-Object byte[] $chunk
+            for ($n = 0; $n -lt $sof; $n++) {
+                $got = 0
+                while ($got -lt $chunk) { $r = $fs.Read($buf, $got, $chunk - $got); if ($r -le 0) { break }; $got += $r }
+                if ($got -eq $chunk) { $body = $buf } else { $body = New-Object byte[] $got; [Array]::Copy($buf, $body, $got) }
+                $sres = Invoke-RestMethod -Method Post -Uri ($up + '?kind=st&id=' + $sid + '&n=' + $n + '&of=' + $sof) -Headers $h -Body $body -ContentType 'application/octet-stream' -UseBasicParsing -TimeoutSec 900
+            }
+        } finally { $fs.Close() }
+        if ($sres.error) { throw $sres.error }
+        Note ('OK sales tax: ' + $sres.rows + ' STRNs read. Suppliers: ' + $sres.counts.active + ' active, ' + $sres.counts.inactive + ' not active, ' + $sres.counts.filled + ' STRNs filled from NTN.')
+        if (-not $Run) { Write-Host ('Sales tax list: ' + $sres.rows + ' STRNs read.') }
+    } catch {
+        Note ('FAILED sales tax list: ' + $_.Exception.Message)
+        if (-not $Run) { Write-Host ('Sales tax list failed: ' + $_.Exception.Message) }
+    } finally {
+        Remove-Item $stFile -ErrorAction SilentlyContinue
+    }
     Set-Content -Path $done -Value $today
     Note ('OK: ' + $res.rows + ' NTNs read. Suppliers: ' + $res.filer + ' filers, ' + $res.non + ' non-filers, ' + $res.none + ' without NTN, ' + $res.changed + ' changed.')
 } catch {
@@ -1036,6 +1082,6 @@ try {
 }
 if (-not $Run) { Read-Host 'Done. Press Enter to close' }
 PS;
-    $ps = strtr($ps, ['{MADE}' => erp_now(), '{KEY}' => $key, '{HOST}' => $host, '{FBR}' => str_replace("'", "''", erp_setting('atl_url') ?: ATL_URL)]);
+    $ps = strtr($ps, ['{MADE}' => erp_now(), '{KEY}' => $key, '{HOST}' => $host, '{FBR}' => str_replace("'", "''", erp_setting('atl_url') ?: ATL_URL), '{FBRST}' => str_replace("'", "''", erp_setting('atl_st_url') ?: ATL_ST_URL)]);
     return str_replace("\n", "\r\n", $ps) . "\r\n";
 }
