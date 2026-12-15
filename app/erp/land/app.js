@@ -153,7 +153,7 @@ function shell(){
   ${[['status','Land status'],['parties','Dealers'],['payments','Payments'],['transfers','Land transferred'],['reports','Reports']].map(([k,l])=>`<a href="#${k}" data-nav="${k}">${ICON[k]}<span>${l}</span></a>`).join('')}
   ${isAdmin()?`<a href="#users" data-nav="users">${ICON.users}<span>Users</span></a><a href="/erp/m/land?manage=1">${ICON.export}<span>Load data file</span></a><a href="#activity" data-nav="activity">${ICON.activity}<span>Activity log</span></a>`:''}
   ${MODE==='php'&&ME?`<div class="who">Signed in as <b>${esc(ME.full_name||ME.username)}</b><br>${esc((ME.role||'').replace(/^./,c=>c.toUpperCase()))}</div>`:''}
-  ${MODE==='php'?'<a href="/erp" id="navout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg><span>FlowSuit ERP</span></a>':''}<div class="grow"></div><button class="new" id="navnew" type="button">+ New</button></nav>
+  ${MODE==='php'?'<a href="/erp" id="navout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg><span>ERP home</span></a><a href="/erp/account" class="navx"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/></svg><span>My password</span></a><a href="#" id="navsignout" class="navx"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 4H5v16h4M14 8l4 4-4 4M18 12H8"/></svg><span>Sign out</span></a>':''}<div class="grow"></div><button class="new" id="navnew" type="button">+ New</button></nav>
   <main id="main"></main>
   <div class="savebar" id="savebar"><span>You have unsaved changes</span><button class="btn s" id="undo" type="button">Discard</button><button class="btn p s" id="savebtn" type="button">Save changes</button></div>
   <div class="toast" id="toast"></div>
@@ -408,7 +408,10 @@ function act(el){
     const f = $('#dform'); f.oninput = null; f.onsubmit = async e => { if (e.submitter && e.submitter.value==='cancel') return; e.preventDefault(); await Store.setting('company', f.elements.company.value.trim()); $('#dlg').close(); route(); }; $('#dlg').showModal(); }
 }
 document.addEventListener('click', e => {
-  if (e.target.closest('#navout')) return;
+  if (e.target.closest('#navout') || e.target.closest('.navx:not(#navsignout)')) return;
+  // Sign out of the whole ERP (same as every other ERP screen): a POST with the page's CSRF token.
+  if (e.target.closest('#navsignout')){ e.preventDefault(); const f=document.createElement('form'); f.method='post'; f.action='/erp/logout';
+    const i=document.createElement('input'); i.type='hidden'; i.name='csrf'; i.value=window.LAND_CSRF||''; f.appendChild(i); document.body.appendChild(f); f.submit(); return; }
   const el = e.target.closest('[data-act]'), lk = e.target.closest('a[href]'); if (el && !(lk && el.contains(lk) && lk!==el)){ e.preventDefault(); act(el); return; }
   const go = e.target.closest('[data-go]'); if (go && !e.target.closest('a')) location.hash = go.dataset.go;
 });
