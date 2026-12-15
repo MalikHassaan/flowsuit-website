@@ -276,7 +276,7 @@ function hsec_jv_check(array $me, ?array $old, ?array &$new): ?string
     $role = (string) ($me['hsec_jv'] ?? '');
     // Once a voucher has been sent for approval, only these two may change, cancel or reverse it (hassan, 2026-10-25),
     // and an ERP admin, who may do everything (hassan, 2026-10-30).
-    $admin = (bool) $me['is_admin'];
+    $admin = erp_can($me, 'hsec', 'admin');
     $senior = in_array($role, ['senior', 'gmf'], true) || $admin;
     $deny = 'Only the Senior Manager or the Group GM Finance can change, cancel or reverse a voucher once it has been sent for approval.';
     $wasSent = in_array((string) ($old['status'] ?? ''), ['Pending approval', 'Approved', 'Rejected'], true) && !empty($old['maker']);
@@ -298,7 +298,7 @@ function hsec_jv_check(array $me, ?array $old, ?array &$new): ?string
     // Submitted (or sent again after being returned).
     $submitted = $newSt === 'Pending approval' && $oldSt !== 'Pending approval';
     if ($submitted) {
-        if (!$fromDoc && $role !== 'maker' && !$me['is_admin']) {
+        if (!$fromDoc && $role !== 'maker' && !erp_can($me, 'hsec', 'admin')) {
             return 'Only a person with the Maker approval role can submit a voucher for approval. Ask your admin to give you that role.';
         }
         if ($newAp) {
@@ -433,7 +433,7 @@ function hsec_access_inject(array $me): string
 {
     $flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES;
     $mods = hsec_user_mods($me);
-    $cfg = ['jv' => (string) ($me['hsec_jv'] ?? ''), 'admin' => (bool) $me['is_admin'], 'on' => hsec_approvals_on(), 'sigs' => hsec_sigs(),
+    $cfg = ['jv' => (string) ($me['hsec_jv'] ?? ''), 'admin' => erp_can($me, 'hsec', 'admin'), 'on' => hsec_approvals_on(), 'sigs' => hsec_sigs(),
         'me' => 'u' . (int) $me['id'], 'people' => hsec_signers()];
     return '<script>' . ($mods !== null ? 'window.FS_MODS=' . json_encode($mods, $flags) . ';' : '')
         . 'window.FS_REGIONS=' . json_encode(hsec_region_scope($me), $flags) . ';'

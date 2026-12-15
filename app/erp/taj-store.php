@@ -48,8 +48,8 @@ function taj_hidden_set(array $ids): void
 // POST /api/hide {id}: an admin takes one report out of the menu from inside the dashboard.
 function taj_hide(array $me): void
 {
-    if (!$me['is_admin']) {
-        taj_fail(403, 'permission_denied', 'Only an ERP admin can hide reports');
+    if (!erp_can($me, 'receivables', 'admin')) {
+        taj_fail(403, 'permission_denied', 'Only an admin can hide reports');
     }
     $id = (string) (json_decode((string) file_get_contents('php://input'))->id ?? '');
     if (!in_array($id, taj_report_ids(), true)) {
@@ -116,7 +116,7 @@ function taj_rights(array $user): array
     if (erp_can($user, 'receivables', 'edit')) {
         $rights += ['upload' => true, 'restore' => true];
     }
-    if ($user['is_admin']) {
+    if (erp_can($user, 'receivables', 'admin')) {
         $rights += ['audit' => true, 'users' => true];
     }
     return $rights;
@@ -125,7 +125,7 @@ function taj_rights(array $user): array
 // The dashboard checks the signed-in person against auth/users; it only needs to find itself.
 function taj_users_doc(array $me): array
 {
-    $role = $me['is_admin'] ? 'Admin' : (erp_can($me, 'receivables', 'edit') ? 'Editor' : 'Data viewer');
+    $role = erp_can($me, 'receivables', 'admin') ? 'Admin' : (erp_can($me, 'receivables', 'edit') ? 'Editor' : 'Data viewer');
     return ['list' => [['u' => taj_username($me), 'name' => $me['name'], 'role' => $role,
         'rights' => taj_rights($me), 'active' => true]]];
 }
@@ -135,7 +135,7 @@ function taj_inject(array $me): string
 {
     $flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES;
     $cfg = ['api' => '/erp/m/receivables/api', 'csrf' => $_SESSION['csrf'], 'uid' => taj_uid($me),
-        'edit' => erp_can($me, 'receivables', 'edit'), 'name' => $me['name'], 'admin' => (bool) $me['is_admin'], 'hidden' => taj_hidden(),
+        'edit' => erp_can($me, 'receivables', 'edit'), 'name' => $me['name'], 'admin' => erp_can($me, 'receivables', 'admin'), 'hidden' => taj_hidden(),
         'order' => taj_order(), 'reports' => taj_slides()];
     return '<script>try{sessionStorage.setItem("taj-in",' . json_encode(taj_username($me), $flags) . ')}catch(e){}'
         . 'window.FS_TAJ=' . json_encode($cfg, $flags) . ";\n"
@@ -171,10 +171,10 @@ function taj_inject(array $me): string
             'wait' => 'login', 'zoom' => 'body', 'min' => erp_intro_due() ? 5000 : 300, 'steps' => ['Securing connection', 'Verifying your access', 'Loading receivables', 'Preparing your dashboard']])
         // The dashboard opens full screen, so give a way back to the ERP (not needed inside a frame).
         . '<script>addEventListener("DOMContentLoaded",function(){if(window.top!==window)return;var d=document.createElement("div");d.className="fs-erp-back";'
-        . 'd.innerHTML=\'<a href="/erp">&larr; FlowSuit ERP</a>' . ($me['is_admin'] ? '<a href="/erp/m/receivables?manage=1">Replace file</a>' : '') . '\';document.body.appendChild(d);'
+        . 'd.innerHTML=\'<a href="/erp">&larr; FlowSuit ERP</a>' . (erp_can($me, 'receivables', 'admin') ? '<a href="/erp/m/receivables?manage=1">Replace file</a>' : '') . '\';document.body.appendChild(d);'
         // Clicking the name in the top bar opens a menu with Sign out (signs out of the whole ERP).
         . 'var m=document.createElement("div");m.className="fs-menu";m.hidden=true;m.setAttribute("role","menu");'
-        . 'm.innerHTML=\'<p><b>\'+FS_TAJ.name.replace(/[&<>"]/g,function(c){return"&#"+c.charCodeAt(0)+";"})+\'</b>Signed in to FlowSuit ERP</p><a href="/erp/account">Change password</a>' . (erp_can($me, 'receivables', 'edit') ? '<a href="/erp/m/receivables?manage=1#saved">Delete saved reports</a>' : '') . ($me['is_admin'] ? '<a href="/erp/m/receivables?manage=1#reports">Hidden reports</a>' : '') . '<a href="/erp">FlowSuit ERP home</a><a href="/erp/switch" target="_blank" rel="noopener">Use another account (new tab)</a>'
+        . 'm.innerHTML=\'<p><b>\'+FS_TAJ.name.replace(/[&<>"]/g,function(c){return"&#"+c.charCodeAt(0)+";"})+\'</b>Signed in to FlowSuit ERP</p><a href="/erp/account">Change password</a>' . (erp_can($me, 'receivables', 'edit') ? '<a href="/erp/m/receivables?manage=1#saved">Delete saved reports</a>' : '') . (erp_can($me, 'receivables', 'admin') ? '<a href="/erp/m/receivables?manage=1#reports">Hidden reports</a>' : '') . '<a href="/erp">FlowSuit ERP home</a><a href="/erp/switch" target="_blank" rel="noopener">Use another account (new tab)</a>'
         . '<form method="post" action="/erp/logout"><input type="hidden" name="csrf" value="\'+FS_TAJ.csrf+\'"><button type="submit">Sign out</button></form>\';'
         . 'm.querySelector("form").addEventListener("submit",function(){try{sessionStorage.removeItem("taj-in")}catch(e){}});document.body.appendChild(m);'
         . 'var chip=document.getElementById("uchip");if(!chip){chip=document.createElement("a");chip.href="#";chip.textContent="Sign out";d.appendChild(chip);}'
@@ -455,7 +455,7 @@ function taj_sync(array $me, int $since): void
     $docs = [];
     foreach ($st->fetchAll() as $row) {
         // Only admins read everyone's audit trail; others see their own entries.
-        if ($row['coll'] === 'audit' && !$me['is_admin'] && $row['path'] !== $own) {
+        if ($row['coll'] === 'audit' && !erp_can($me, 'receivables', 'admin') && $row['path'] !== $own) {
             continue;
         }
         $docs[] = ['path' => $row['path'], 'data' => $row['data'] === null ? null : json_decode($row['data'])];
@@ -489,7 +489,7 @@ function taj_write(array $me): void
     }
     $allowed = match ($coll) {
         'audit' => $path === 'audit/' . taj_uid($me),
-        'settings' => (bool) $me['is_admin'],
+        'settings' => erp_can($me, 'receivables', 'admin'),
         default => erp_can($me, 'receivables', 'edit'),
     };
     if (!$allowed) {

@@ -11,7 +11,7 @@
 <?php foreach ($errors as $err): ?>
 <p class="erp-error"><?= e($err) ?></p>
 <?php endforeach; ?>
-<?php if ($me['is_admin']): ?>
+<?php if (erp_can($me, 'hsec', 'admin')): ?>
 <form class="panel upload" method="post" enctype="multipart/form-data" data-busy>
   <?= erp_csrf_field() ?>
   <input type="hidden" name="action" value="app">

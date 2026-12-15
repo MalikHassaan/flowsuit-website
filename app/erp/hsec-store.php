@@ -201,7 +201,7 @@ function hsec_inject(array $me): string
 {
     $flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES;
     $cfg = ['api' => '/erp/m/hsec/api', 'csrf' => $_SESSION['csrf'], 'uid' => taj_uid($me), 'name' => $me['name'],
-        'edit' => erp_can($me, 'hsec', 'edit'), 'owner' => (bool) $me['is_admin'], 'assets' => false];
+        'edit' => erp_can($me, 'hsec', 'edit'), 'owner' => erp_can($me, 'hsec', 'admin'), 'erpAdmin' => (bool) $me['is_admin'], 'assets' => false];
     $allowed = hsec_allowed($me);
     $full = erp_intro_due();
     return '<script>window.FS_BRIDGE=' . json_encode($cfg, $flags) . ";\n"
@@ -229,7 +229,7 @@ function hsec_inject(array $me): string
         . '.fs-menu a,.fs-menu button{display:block;width:100%;text-align:left;padding:9px 10px;border:0;border-radius:8px;background:none;color:#0f172a;font:inherit;text-decoration:none;cursor:pointer}.fs-menu a:hover,.fs-menu button:hover{background:#f1f5f9}.fs-menu button{color:#b91c1c}</style>'
         . '<script>addEventListener("DOMContentLoaded",function(){var C=FS_BRIDGE,esc=function(s){return String(s).replace(/[&<>"]/g,function(c){return"&#"+c.charCodeAt(0)+";"})};'
         . 'var m=document.createElement("div");m.className="fs-menu";m.hidden=true;m.setAttribute("role","menu");'
-        . 'm.innerHTML="<p><b>"+esc(C.name)+"</b>Signed in to FlowSuit ERP</p><a href=\"/erp/account\">Change password</a><a href=\"/erp\">FlowSuit ERP home</a><a href=\"/erp/switch\" target=\"_blank\" rel=\"noopener\">Use another account (new tab)</a>"+(C.owner?"<a href=\"/erp/users\">Users and access</a><a href=\"/erp/m/hsec?manage=1\">Replace file or import a backup</a>":"")'
+        . 'm.innerHTML="<p><b>"+esc(C.name)+"</b>Signed in to FlowSuit ERP</p><a href=\"/erp/account\">Change password</a><a href=\"/erp\">FlowSuit ERP home</a><a href=\"/erp/switch\" target=\"_blank\" rel=\"noopener\">Use another account (new tab)</a>"+(C.erpAdmin?"<a href=\"/erp/users\">Users and access</a>":"")+(C.owner?"<a href=\"/erp/m/hsec?manage=1\">Replace file or import a backup</a>":"")'
         . '+"<button type=\"button\" data-fs-out>Sign out</button>";document.body.appendChild(m);'
         // The app cancels every form submit on its page, so Sign out sends its own form directly.
         . 'm.querySelector("[data-fs-out]").addEventListener("click",function(){var f=document.createElement("form");f.method="post";f.action="/erp/logout";'
@@ -386,7 +386,7 @@ function hsec_hist(array $me): void
 // Why a change is refused, or null when it is allowed. $old and $new are decoded records (null = none).
 function hsec_refusal(array $me, string $coll, ?array $old, ?array $new): ?string
 {
-    if (in_array($coll, HSEC_OWNER_ONLY, true) && !$me['is_admin']) {
+    if (in_array($coll, HSEC_OWNER_ONLY, true) && !erp_can($me, 'hsec', 'admin')) {
         return 'Only an ERP admin can change the HSEC setup and its users and roles';
     }
     if (!erp_can($me, 'hsec', 'edit')) {
@@ -408,7 +408,7 @@ function hsec_refusal(array $me, string $coll, ?array $old, ?array $new): ?strin
     }
     // A completed bank reconciliation is locked (hassan, 2026-11-21, QuickBooks-style): only an ERP admin can change or
     // undo it, so the entries cleared on it cannot be unticked and its statement balance cannot move.
-    if ($coll === 'bankrecs' && $old !== null && ($old['status'] ?? '') === 'Reconciled' && empty($me['is_admin'])) {
+    if ($coll === 'bankrecs' && $old !== null && ($old['status'] ?? '') === 'Reconciled' && !erp_can($me, 'hsec', 'admin')) {
         return 'This bank reconciliation is completed and locked. Only an ERP admin can undo it.';
     }
     if ($coll === 'journals' && $old !== null && ($old['status'] ?? '') === 'Posted') {
@@ -416,12 +416,12 @@ function hsec_refusal(array $me, string $coll, ?array $old, ?array $new): ?strin
         // made [delete]; if the BPV is made then it will get reversed"). The JV never touched a bank; the history table
         // still keeps it. A paid demand's vouchers are reversed, never deleted.
         $src = is_array($old['source'] ?? null) ? $old['source'] : [];
-        if ($new === null && !empty($me['is_admin']) && ($src['c'] ?? '') === 'paydemands' && ($src['ev'] ?? '') === 'accrue') {
+        if ($new === null && erp_can($me, 'hsec', 'admin') && ($src['c'] ?? '') === 'paydemands' && ($src['ev'] ?? '') === 'accrue') {
             return null;
         }
         // Monthly expenses removed with all its vouchers by an ERP admin (hassan, 2026-11-30: "delete the module including
         // all the vouchers as well"). Lease (Ijarah) months share the collection and are never deleted this way.
-        if ($new === null && !empty($me['is_admin']) && ($src['c'] ?? '') === 'recmon' && strpos((string) ($src['id'] ?? ''), 'rm-lease-') !== 0) {
+        if ($new === null && erp_can($me, 'hsec', 'admin') && ($src['c'] ?? '') === 'recmon' && strpos((string) ($src['id'] ?? ''), 'rm-lease-') !== 0) {
             return null;
         }
         if ($new === null) {
@@ -443,7 +443,7 @@ function hsec_refusal(array $me, string $coll, ?array $old, ?array $new): ?strin
 // the sign-in. Anyone else saving the demand keeps the decision the server already has.
 function hsec_is_gm(array $me): bool
 {
-    return (bool) $me['is_admin'] || (string) ($me['hsec_jv'] ?? '') === 'gmf';
+    return erp_can($me, 'hsec', 'admin') || (string) ($me['hsec_jv'] ?? '') === 'gmf';
 }
 
 function hsec_pd_gm(array $me, ?array $old, array &$new): void
@@ -835,7 +835,7 @@ function hsec_module(bool $raw, bool $post): void
     $errors = [];
     $action = $_POST['action'] ?? '';
     if ($post && in_array($action, ['clear', 'qb_check', 'qb_cancel', 'qb_import'], true)) {
-        if (!$me['is_admin']) {
+        if (!erp_can($me, 'hsec', 'admin')) {
             erp_forbidden($module);
         }
         try {
@@ -848,7 +848,7 @@ function hsec_module(bool $raw, bool $post): void
             $errors[] = $ex->getMessage();
         }
     } elseif ($post && in_array($action, ['app', 'import'], true)) {
-        if (!$me['is_admin']) {
+        if (!erp_can($me, 'hsec', 'admin')) {
             erp_forbidden($module);
         }
         $field = $action === 'app' ? 'app' : 'backup';
@@ -883,11 +883,11 @@ function hsec_module(bool $raw, bool $post): void
     if (!$post && is_file($file) && !isset($_GET['manage'])) {
         erp_redirect('/erp/m/hsec/app');
     }
-    $check = $me['is_admin'] ? hsec_qb_unstash() : null;
+    $check = erp_can($me, 'hsec', 'admin') ? hsec_qb_unstash() : null;
     $posting = $check ? hsec_posting_accounts() : [];
     erp_render('hsec-host', ['me' => $me, 'module' => $module, 'hasFile' => is_file($file),
         'updated' => is_file($file) ? filemtime($file) : null, 'counts' => hsec_counts(), 'errors' => $errors,
-        'companies' => $me['is_admin'] ? hsec_companies() : [], 'check' => $check, 'posting' => $posting,
+        'companies' => erp_can($me, 'hsec', 'admin') ? hsec_companies() : [], 'check' => $check, 'posting' => $posting,
         'suggest' => $check ? hsec_qb_suggest(array_keys($check['accounts']), $posting) : [],
         'hints' => $check ? hsec_qb_hints(array_keys($check['accounts']), $posting, $check['txns']) : [],
         'qbNames' => $check ? hsec_qb_names($check['txns']) : [],

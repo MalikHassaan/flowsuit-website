@@ -7,7 +7,7 @@
 <?php if ($hasFile): ?>
   <div class="page-actions">
     <a class="btn btn-ghost" href="/erp/m/receivables/dashboard">Open dashboard</a>
-<?php if ($me['is_admin']): ?>
+<?php if (erp_can($me, 'receivables', 'admin')): ?>
     <button class="btn btn-ghost" type="button" data-toggle="#dash-upload">Replace file</button>
 <?php endif; ?>
   </div>
@@ -16,7 +16,7 @@
 <?php foreach ($errors as $err): ?>
 <p class="erp-error"><?= e($err) ?></p>
 <?php endforeach; ?>
-<?php if ($me['is_admin']): ?>
+<?php if (erp_can($me, 'receivables', 'admin')): ?>
 <form id="dash-upload" class="panel upload"<?= $hasFile && !$errors ? ' hidden' : '' ?> method="post" enctype="multipart/form-data">
   <?= erp_csrf_field() ?>
   <input type="hidden" name="action" value="dashboard">
@@ -80,7 +80,7 @@
 <?php endif; ?>
 <?php if ($hasFile): ?>
 <div class="frame-wrap"><iframe src="/erp/m/receivables/dashboard" title="TAJ receivables dashboard" loading="eager"></iframe></div>
-<?php elseif (!$me['is_admin']): ?>
+<?php elseif (!erp_can($me, 'receivables', 'admin')): ?>
 <div class="empty">
   <span class="mod-icon big"><?= icon('ledger') ?></span>
   <h2>Not added yet</h2>
