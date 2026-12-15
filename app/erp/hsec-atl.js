@@ -250,6 +250,23 @@
     });
   }
   document.addEventListener("change", function (e) { if (e.target && e.target.id === "f_ntn") formLookup(); }, true);
+  // Supplier form: STRN (sales tax registration, 13 digits) gets FBR's dashes as it is typed: 17-00-1234-567-89.
+  function strnDash(v) {
+    var d = String(v || "").replace(/\D+/g, "").slice(0, 13), cut = [2, 2, 4, 3, 2], out = [], i = 0;
+    cut.forEach(function (n) { if (i < d.length) { out.push(d.slice(i, i + n)); i += n; } });
+    return out.join("-");
+  }
+  document.addEventListener("input", function (e) {
+    if (!e.target || e.target.id !== "f_strn" || typeof F === "undefined" || !F || F.c !== "vendors") return;
+    e.target.value = strnDash(e.target.value);
+  }, true);
+  new MutationObserver(function () {
+    if (typeof F === "undefined" || !F || F.c !== "vendors") return;
+    var el = document.getElementById("f_strn");
+    if (!el || el.getAttribute("data-fsst")) return;
+    el.setAttribute("data-fsst", "1"); el.placeholder = "17-00-1234-567-89"; el.maxLength = 17; el.inputMode = "numeric";
+    if (el.value) el.value = strnDash(el.value);
+  }).observe(document.documentElement, { childList: true, subtree: true });
   // Supplier form: dashes by the chosen type, NTN 1234567-8 or CNIC 35202-1234567-1.
   function idKind() { var t = document.getElementById("f_idType"); return t && t.value === "CNIC" ? "cnic" : "ntn"; }
   function idShape() {
