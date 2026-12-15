@@ -147,6 +147,83 @@ function atl_lookup_finish(): int
 }
 
 // One number: what the list says about it.
+// A business name reduced for matching: capitals, no punctuation, without M/S, Pvt, Ltd, Company and the like.
+function atl_norm(string $s): string
+{
+    $s = ' ' . preg_replace('/[^A-Z0-9]+/', ' ', strtoupper($s)) . ' ';
+    $s = preg_replace('/ (M S|MS|MESSRS|THE|PVT|PRIVATE|LTD|LIMITED|CO|COMPANY|SMC|AND|OF) /', ' ', $s);
+    $s = preg_replace('/ (PVT|PRIVATE|LTD|LIMITED|CO|COMPANY|SMC|AND|OF) /', ' ', $s);   // overlapping words
+    $s = trim(preg_replace('/\s+/', ' ', $s));
+    return strlen($s) >= 4 ? $s : '';
+}
+
+// Suppliers with no NTN / CNIC matched by name against the FBR list (hassan 2026-12-15: "add the same for the
+// existing suppliers"). The list (lookup.sqlite, ~8M names) is read in steps of a few seconds; the answer is a list of
+// candidates per supplier for a person to confirm, never applied by itself (many businesses share a name). When the
+// read is complete, suppliers that already have an NTN get their FBR name.
+function atl_namematch(bool $restart): array
+{
+    $lf = atl_dir() . '/lookup.sqlite';
+    if (!is_file($lf)) {
+        return ['error' => 'The search list is made the next time the laptop sends the FBR list.'];
+    }
+    $sf = atl_dir() . '/namematch.json';
+    $S = $restart ? null : json_decode((string) @file_get_contents($sf), true);
+    $db = new PDO('sqlite:' . $lf);
+    if (!$S || ($S['list'] ?? 0) !== filemtime($lf)) {
+        $want = [];
+        foreach (atl_suppliers(hsec_db()) as $id => $x) {
+            $n = atl_norm((string) ($x['v']['name'] ?? ''));
+            if ($x['key'] === '' && $n !== '') {
+                $want[$n][] = (string) $id;
+            }
+        }
+        $S = ['list' => filemtime($lf), 'want' => $want, 'last' => -1, 'seen' => 0, 'total' => (int) $db->query('SELECT COUNT(*) FROM t')->fetchColumn(), 'hits' => [], 'done' => false];
+    }
+    $t0 = microtime(true);
+    $q = $db->prepare('SELECT k, n FROM t WHERE k > ? ORDER BY k LIMIT 50000');
+    while (!$S['done'] && microtime(true) - $t0 < 8) {
+        $q->execute([$S['last']]);
+        $rows = $q->fetchAll(PDO::FETCH_NUM);
+        if (!$rows) {
+            $S['done'] = true;
+            break;
+        }
+        foreach ($rows as [$k, $n]) {
+            $parts = array_unique(array_filter(array_map('atl_norm', preg_split('#\s*[/,]\s*#', (string) preg_replace('#\bM\s*/\s*S\b#i', ' ', (string) $n)))));
+            foreach ($parts as $pn) {
+                foreach ($S['want'][$pn] ?? [] as $vid) {
+                    if (count($S['hits'][$vid] ?? []) < 6) {
+                        $S['hits'][$vid][] = [(string) $k, (string) $n];
+                    }
+                }
+            }
+        }
+        $S['seen'] += count($rows);
+        $S['last'] = (int) end($rows)[0];
+    }
+    $filled = 0;
+    if ($S['done'] && empty($S['filled'])) {
+        $hdb = hsec_db();
+        foreach (atl_suppliers($hdb) as $id => $x) {
+            if ($x['key'] === '' || trim((string) ($x['v']['fbrName'] ?? '')) !== '') {
+                continue;
+            }
+            $nm = atl_name_of($x['key']) ?: 'Not on the FBR ATL';
+            $new = $x['v'];
+            $new['fbrName'] = $nm;
+            $new['atlChecked'] = $new['atlChecked'] ?? date('Y-m-d');
+            $v = (int) $hdb->query('SELECT COALESCE(MAX(ver), 0) + 1 FROM hsec_docs')->fetchColumn();
+            hsec_put($hdb, ['id' => 0], 'vendors', (string) $id, json_encode($new, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $x['json'], $v);
+            $filled++;
+        }
+        $S['filled'] = true;
+    }
+    file_put_contents($sf, json_encode($S));
+    return ['done' => $S['done'], 'pct' => $S['total'] ? (int) min(100, floor($S['seen'] / $S['total'] * 100)) : 100,
+        'hits' => $S['hits'], 'asked' => array_sum(array_map('count', $S['want'])), 'filled' => $filled];
+}
+
 // The name on the FBR list for a key, '' when there is no search list yet.
 function atl_name_of(string $k): string
 {
@@ -663,6 +740,12 @@ function atl_api(array $me, string $method): void
     $in = json_decode((string) file_get_contents('php://input'), true) ?: [];
     if (!empty($in['step'])) {
         taj_json(atl_upload_step());
+    }
+    if (!empty($in['namematch'])) {
+        if (!erp_can($me, 'hsec', 'edit')) {
+            taj_json(['error' => 'Only users who can edit HSEC can do this.']);
+        }
+        taj_json(atl_namematch(!empty($in['restart'])));
     }
     if (!empty($in['diping'])) {
         if (!$me['is_admin']) {
