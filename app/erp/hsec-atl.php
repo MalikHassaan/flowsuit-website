@@ -147,6 +147,21 @@ function atl_lookup_finish(): int
 }
 
 // One number: what the list says about it.
+// The name on the FBR list for a key, '' when there is no search list yet.
+function atl_name_of(string $k): string
+{
+    static $db = null;
+    if ($db === null) {
+        if (!is_file(atl_dir() . '/lookup.sqlite')) {
+            return '';
+        }
+        $db = new PDO('sqlite:' . atl_dir() . '/lookup.sqlite');
+    }
+    $r = $db->prepare('SELECT n FROM t WHERE k = ?');
+    $r->execute([(int) $k]);
+    return (string) ($r->fetchColumn() ?: '');
+}
+
 function atl_lookup(string $q): array
 {
     $k = atl_key($q);
@@ -481,8 +496,20 @@ function atl_apply_found(array $scan, string $source, float $t0): array
             $n[$on ? 'filer' : 'non']++;
             $res[$id] = ['name' => (string) ($s['v']['name'] ?? ''), 'ntn' => (string) ($s['v']['ntn'] ?? ''), 'on' => $on];
             $want = $on ? 'Yes' : 'No';
+            // the name on the FBR list is kept with the supplier (hassan 2026-12-15)
+            $fbr = $on ? atl_name_of($s['key']) : 'Not on the FBR ATL';
+            if ($fbr !== '' && ($s['v']['fbrName'] ?? '') !== $fbr && ($s['v']['filer'] ?? '') === $want) {
+                $new = $s['v'];
+                $new['fbrName'] = $fbr;
+                $new['atlChecked'] = $today;
+                $v = (int) $db->query('SELECT COALESCE(MAX(ver), 0) + 1 FROM hsec_docs')->fetchColumn();
+                hsec_put($db, ['id' => 0], 'vendors', (string) $id, json_encode($new, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $s['json'], $v);
+            }
             if (($s['v']['filer'] ?? '') !== $want) {
                 $new = $s['v'];
+                if ($fbr !== '') {
+                    $new['fbrName'] = $fbr;
+                }
                 $was = (string) ($new['filer'] ?? '');
                 $new['filer'] = $want;
                 $new['atlChecked'] = $today;
