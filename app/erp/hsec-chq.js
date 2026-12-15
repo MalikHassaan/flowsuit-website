@@ -68,12 +68,20 @@
     var x = dueSoon(); if (!x.rows.length) return "";
     var sec = D(C).filter(function (r) { return isSec(r) && state(r).k === "sec"; });
     var bk = Object.keys(x.g);
-    return "<div class=\"fs-chqal\"><b>Cheques issued falling due in the next 30 days: " + x.rows.length + ", Rs " + fmt(x.rows.reduce(function (s, r) { return s + n(r.amount); }, 0)) + "</b>" +
+    // hassan 2026-12-15 ("why its always shown"): cheques past their date stay listed until their BPV is posted
+    // (or the cheque is marked Returned / Cancelled), so the heading says so instead of "next 30 days".
+    var late = x.rows.filter(function (r) { return state(r).k === "due"; }), soon = x.rows.length - late.length;
+    var sum = function (a) { return fmt(a.reduce(function (s, r) { return s + n(r.amount); }, 0)); };
+    var head = late.length ? "Cheques issued past their date, no bank payment posted yet: " + late.length + ", Rs " + sum(late) +
+      (soon ? ". Due in the next 30 days: " + soon + ", Rs " + sum(x.rows.filter(function (r) { return state(r).k === "soon"; })) : "") :
+      "Cheques issued falling due in the next 30 days: " + x.rows.length + ", Rs " + sum(x.rows);
+    return "<div class=\"fs-chqal\"><b>" + head + "</b>" +
       "<div class=\"tw\"><table><thead><tr><th>Bank</th><th class=\"num\">Cheques</th><th class=\"num\">Amount due</th><th class=\"num\">Balance in books</th><th class=\"num\">Short by</th></tr></thead><tbody>" +
       bk.map(function (b) { var y = x.g[b], bal = bankBal(b), sh = y.a - bal; return "<tr><td>" + esc(accName(b) || "No bank") + "</td><td class=\"num\">" + y.n + "</td><td class=\"num\">" + fmt(y.a) + "</td><td class=\"num\">" + fmt(bal) + "</td><td class=\"num\">" + (sh > 0 ? "<b style=\"color:#b91c1c\">" + fmt(sh) + "</b>" : "–") + "</td></tr>"; }).join("") +
       "</tbody></table></div>" +
-      "<div class=\"fs-chqnext\">" + x.rows.slice(0, 6).map(function (r) { return esc(fdate(r.chequeDate)) + ": " + esc(r.payee || "") + " Rs " + fmt(r.amount) + " (cheque " + esc(r.chequeNo || "") + ")"; }).join("<br>") + (x.rows.length > 6 ? "<br>…" : "") + "</div>" +
+      "<div class=\"fs-chqnext\">" + x.rows.slice(0, 6).map(function (r) { var st = state(r); return esc(fdate(r.chequeDate)) + ": " + esc(r.payee || "") + " Rs " + fmt(r.amount) + " (cheque " + esc(r.chequeNo || "") + ")" + (st.k === "due" ? " <b style=\"color:#b91c1c\">" + esc(st.l) + "</b>" : ""); }).join("<br>") + (x.rows.length > 6 ? "<br>…" : "") + "</div>" +
       (sec.length ? "<div class=\"muted\">Also " + sec.length + " security cheque" + (sec.length === 1 ? "" : "s") + " (Rs " + fmt(sec.reduce(function (s, r) { return s + n(r.amount); }, 0)) + ") held by vendors.</div>" : "") +
+      (late.length ? "<div class=\"muted\">This stays until each cheque's bank payment voucher is posted (Make BPV in Cheques issued, then approve), or the cheque is marked Returned to us or Cancelled.</div>" : "") +
       (home ? "<a href=\"#e_ap/" + C + "\" class=\"btn sm\" data-chqgo=\"1\">Open Cheques issued</a>" : "") + "</div>";
   }
 
