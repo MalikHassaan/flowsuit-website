@@ -151,7 +151,7 @@ const ICON = {
 function shell(){
   $('#app').innerHTML = `<nav><div class="brand"><i>₨</i><div><span id="co"></span><small>Land advances</small></div></div>
   ${[['status','Land status'],['parties','Dealers'],['payments','Payments'],['transfers','Land transferred'],['reports','Reports']].map(([k,l])=>`<a href="#${k}" data-nav="${k}">${ICON[k]}<span>${l}</span></a>`).join('')}
-  ${isAdmin()?`<a href="/erp/m/land/users">${ICON.users}<span>Users of Land</span></a><a href="/erp/m/land?manage=1">${ICON.export}<span>Load data file</span></a><a href="#activity" data-nav="activity">${ICON.activity}<span>Activity log</span></a>`:''}
+  ${isAdmin()?`<a href="#users" data-nav="users">${ICON.users}<span>Users</span></a><a href="/erp/m/land?manage=1">${ICON.export}<span>Load data file</span></a><a href="#activity" data-nav="activity">${ICON.activity}<span>Activity log</span></a>`:''}
   ${MODE==='php'&&ME?`<div class="who">Signed in as <b>${esc(ME.full_name||ME.username)}</b><br>${esc((ME.role||'').replace(/^./,c=>c.toUpperCase()))}</div>`:''}
   ${MODE==='php'?'<a href="/erp" id="navout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg><span>FlowSuit ERP</span></a>':''}<div class="grow"></div><button class="new" id="navnew" type="button">+ New</button></nav>
   <main id="main"></main>
@@ -178,7 +178,8 @@ function route(){
   else if (v==='payments') m.innerHTML = viewPayments();
   else if (v==='transfers') m.innerHTML = viewTransfers();
   else if (v==='reports') m.innerHTML = viewReports();
-    else if (v==='activity' && isAdmin()){ m.innerHTML = '<p class="note">Loading activity…</p>'; viewActivity(); }
+    else if (v==='users' && isAdmin()){ m.innerHTML = '<p class="note">Loading users…</p>'; viewUsers(); }
+  else if (v==='activity' && isAdmin()){ m.innerHTML = '<p class="note">Loading activity…</p>'; viewActivity(); }
   else if (h.startsWith('report-')) m.innerHTML = viewReport(h.slice(7));
   else m.innerHTML = viewStatus();
   $('#co').textContent = D.settings.company;
@@ -645,28 +646,46 @@ function workbookFiles(sheets){
   ];
 }
 /* ---------- users and activity (PHP version, admin only) ---------- */
-let USERS = [];
+let USERS = [], LEVELS = {};
+const LVL_PILL = {full:'<span class="pill ok">Everything (full ERP admin)</span>'};
 async function viewUsers(){
   let j; try { j = await Store.api({action:'users'}); } catch(e){ $('#main').innerHTML = `<p class="note">${esc(e.message)}</p>`; return; }
-  USERS = j.users;
-  $('#main').innerHTML = `<div class="top"><h1>Users<small>Who can sign in, and what they may do</small></h1><button class="btn p" type="button" data-act="user-edit">+ New user</button></div>
-  <section class="card"><div class="scroll"><table><thead><tr><th>User name</th><th>Full name</th><th>Role</th><th>Status</th><th>Created</th><th>Last sign-in</th></tr></thead><tbody>
-  ${USERS.map(u=>`<tr class="click" data-act="user-edit" data-id="${u.id}" tabindex="0"><td class="nm"><b>${esc(u.username)}</b></td><td>${esc(u.full_name||'')}</td><td>${esc(ROLE_TXT[u.role]||u.role)}</td><td>${+u.active?'<span class="pill">Active</span>':'<span class="pill red">Disabled</span>'}</td><td>${esc(u.created_at||'')}</td><td>${esc(u.last_login||'never')}</td></tr>`).join('')}
-  </tbody></table></div><p class="note">Click a user to change their role, reset their password or disable them. A disabled user is signed out at once. Only admins see this page.</p></section>`;
+  USERS = j.users; LEVELS = j.levels || {};
+  const lv = u => u.level==='full' ? LVL_PILL.full : `<span class="pill ${u.level?'ok':'no'}">${esc(LEVELS[u.level] || (u.level==='admin'?'Admin of Land':u.level) || 'No access')}</span>`;
+  $('#main').innerHTML = `<div class="top"><h1>Users<small>Who can open Land Advances, and what they may do in it</small></h1><button class="btn p" type="button" data-act="user-edit">+ New user</button></div>
+  <section class="card"><div class="scroll"><table><thead><tr><th>Name</th><th>E-mail (user ID)</th><th>Land Advances</th><th>Last sign-in</th></tr></thead><tbody>
+  ${USERS.map(u=>`<tr class="${u.editable?'click':''}" ${u.editable?`data-act="user-edit" data-id="${u.id}" tabindex="0"`:''}><td class="nm"><b>${esc(u.name)}</b>${u.me?' <span class="mute">(you)</span>':''}</td><td>${esc(u.email)}</td><td>${lv(u)}</td><td class="nm">${esc(u.last_login?String(u.last_login).slice(0,10):'Never')}</td></tr>`).join('')}
+  </tbody></table></div><p class="note">Click a person to change their access to Land Advances. This changes only Land Advances, never their other systems. Switching an account off, other systems and admin rights are for a full ERP admin.</p></section>`;
 }
 function userForm(id){
-  const u = USERS.find(x=>+x.id===id) || {role:'editor', active:1};
-  $('#dform').innerHTML = `<header><span>${id?'Edit user':'New user'}</span><button class="x" value="cancel" type="submit" formnovalidate aria-label="Close">×</button></header>
-  <div class="fs"><label>User name<input name="username" required pattern="[A-Za-z0-9._\-]{3,40}" value="${esc(u.username||'')}" autocomplete="off"></label><label>Full name<input name="full_name" value="${esc(u.full_name||'')}"></label>
-  <label class="w">Role<select name="role">${Object.entries(ROLE_TXT).map(([k,t])=>`<option value="${k}" ${u.role===k?'selected':''}>${esc(t)}</option>`).join('')}</select></label>
-  <label>${id?'New password (leave blank to keep)':'Password'}<input name="password" type="password" minlength="8" ${id?'':'required'} autocomplete="new-password"></label>
-  <label>Status<select name="active"><option value="1" ${+u.active?'selected':''}>Active – can sign in</option><option value="0" ${+u.active?'':'selected'}>Disabled – cannot sign in</option></select></label></div>
-  <footer><span class="sp"></span><button class="btn" value="cancel" type="submit" formnovalidate>Cancel</button><button class="btn p" type="submit" value="ok" id="ok">Save</button></footer>`;
+  const u = USERS.find(x=>+x.id===id);
+  const opts = (cur, none) => Object.entries(LEVELS).filter(([k])=>none||k!=='').map(([k,t])=>`<option value="${k}" ${cur===k?'selected':''}>${esc(t)}</option>`).join('');
+  $('#dform').innerHTML = u
+   ? `<header><span>${esc(u.name)}</span><button class="x" value="cancel" type="submit" formnovalidate aria-label="Close">×</button></header>
+  <div class="fs"><label class="w">E-mail (user ID)<input value="${esc(u.email)}" disabled></label><label class="w">Land Advances<select name="level">${opts(u.level,true)}</select></label></div>
+  <footer><span class="sp"></span><button class="btn" value="cancel" type="submit" formnovalidate>Cancel</button><button class="btn p" type="submit" value="ok" id="ok">Save</button></footer>`
+   : `<header><span>New user</span><button class="x" value="cancel" type="submit" formnovalidate aria-label="Close">×</button></header>
+  <div class="fs"><label>Name<input name="name" required maxlength="80"></label><label>E-mail (their user ID)<input name="email" type="email" required></label>
+  <label class="w">Land Advances<select name="level">${opts('view',false)}</select></label></div>
+  <p class="note" style="padding:0 18px">They get a link to choose their own password, and can open only Land Advances.</p>
+  <footer><span class="sp"></span><button class="btn" value="cancel" type="submit" formnovalidate>Cancel</button><button class="btn p" type="submit" value="ok" id="ok">Add user</button></footer>`;
   const f = $('#dform'); f.oninput = null;
   f.onsubmit = async e => { if (e.submitter && e.submitter.value==='cancel') return; e.preventDefault(); if (!f.reportValidity()) return;
     const v = k => f.elements[k].value.trim();
-    try { await Store.api({action:'user_save', user:{id, username:v('username'), full_name:v('full_name'), role:v('role'), active:+v('active'), password:f.elements.password.value}}); $('#dlg').close(); toast('User saved'); viewUsers(); }
-    catch(err){ toast(err.message); } };
+    try {
+      const r = await Store.api({action:'user_save', user: u ? {id:u.id, level:v('level')} : {name:v('name'), email:v('email'), level:v('level')}});
+      $('#dlg').close(); viewUsers();
+      if (r.invite) inviteBox(v('name'), v('email'), r.invite); else toast('Saved');
+    } catch(err){ toast(err.message); } };
+  $('#dlg').showModal();
+}
+function inviteBox(name, email, inv){
+  $('#dform').innerHTML = `<header><span>Invite for ${esc(name)}</span><button class="x" value="cancel" type="submit" formnovalidate aria-label="Close">×</button></header>
+  <div class="fs"><p class="w">${inv.sent?`An e-mail with this link was sent to ${esc(email)}. If it does not arrive, send them the link yourself, for example on WhatsApp.`:`The e-mail could not be sent. Send ${esc(name)} this link yourself, for example on WhatsApp.`} It works once and is shown only now.</p>
+  <label class="w">Link<input id="invlink" readonly value="${esc(inv.link)}"></label></div>
+  <footer><span class="sp"></span><button class="btn" type="button" id="invcopy">Copy link</button><button class="btn p" value="cancel" type="submit" formnovalidate>Done</button></footer>`;
+  $('#dform').onsubmit = null;
+  $('#invcopy').onclick = () => { const i=$('#invlink'); i.select(); (navigator.clipboard?navigator.clipboard.writeText(i.value):Promise.reject()).then(()=>toast('Link copied')).catch(()=>{document.execCommand('copy');toast('Link copied');}); };
   $('#dlg').showModal();
 }
 async function viewActivity(){
