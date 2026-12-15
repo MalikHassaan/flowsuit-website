@@ -250,6 +250,36 @@
     });
   }
   document.addEventListener("change", function (e) { if (e.target && e.target.id === "f_ntn") formLookup(); }, true);
+  // Supplier form: dashes by the chosen type, NTN 1234567-8 or CNIC 35202-1234567-1.
+  function idKind() { var t = document.getElementById("f_idType"); return t && t.value === "CNIC" ? "cnic" : "ntn"; }
+  function idShape() {
+    var el = document.getElementById("f_ntn"); if (!el) return;
+    var k = idKind();
+    el.placeholder = k === "cnic" ? "35202-1234567-1" : "1234567-8"; el.maxLength = 15; el.inputMode = "numeric";
+    if (el.value) el.value = dash(el.value, k);
+  }
+  document.addEventListener("input", function (e) {
+    if (!e.target || e.target.id !== "f_ntn" || typeof F === "undefined" || !F || F.c !== "vendors") return;
+    var d = e.target.value.replace(/\D+/g, "").length;
+    var t = document.getElementById("f_idType");
+    if (t && t.value !== "CNIC" && d > 8) { t.value = "CNIC"; t.dispatchEvent(new Event("change", { bubbles: true })); }   // typed a CNIC under NTN
+    e.target.value = dash(e.target.value, idKind());
+  }, true);
+  document.addEventListener("change", function (e) {
+    if (!e.target || e.target.id !== "f_idType") return;
+    idShape();
+    var ty = document.getElementById("f_vtype");
+    if (ty && e.target.value === "CNIC" && ty.value === "Company") { ty.value = "Individual or AOP"; ty.dispatchEvent(new Event("change", { bubbles: true })); }
+    var el = document.getElementById("f_ntn"); if (el && el.value) formLookup(true);
+  }, true);
+  new MutationObserver(function () {
+    if (typeof F === "undefined" || !F || F.c !== "vendors") return;
+    var t = document.getElementById("f_idType"), el = document.getElementById("f_ntn");
+    if (!t || !el || t.getAttribute("data-fsid")) return;
+    t.setAttribute("data-fsid", "1");
+    if (!t.value || (t.value === "NTN" && el.value.replace(/\D+/g, "").length === 13)) t.value = el.value.replace(/\D+/g, "").length === 13 ? "CNIC" : "NTN";
+    idShape();
+  }).observe(document.documentElement, { childList: true, subtree: true });
 
   // Bills, payments and other forms: under a supplier pick, the supplier's NTN, FBR name and filer status.
   function vendHint(sel) {
@@ -344,6 +374,12 @@
       t.o = [["Company", "Company (Pvt Ltd / Ltd)"], ["Individual or AOP", "Sole proprietor / individual / AOP (partnership)"]];
       nt = f.findIndex(function (x) { return x.k === "ntn"; });
       f.splice(nt, 0, t);
+    }
+    // NTN or CNIC chosen first, so the number gets its dashes as it is typed (hassan 2026-12-15). Not taken from
+    // "Supplier is a": an AOP / partnership has an NTN although it is not a company.
+    if (!f.some(function (x) { return x.k === "idType"; })) {
+      nt = f.findIndex(function (x) { return x.k === "ntn"; });
+      f.splice(nt, 0, { k: "idType", l: "Tax number type", t: "select", o: [["NTN", "NTN (company, AOP / partnership)"], ["CNIC", "CNIC (sole proprietor / individual)"]] });
     }
     // the FBR answer kept with the supplier, just below the NTN
     if (!f.some(function (x) { return x.k === "fbrName"; })) {
