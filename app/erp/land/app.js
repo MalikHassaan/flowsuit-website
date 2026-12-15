@@ -151,7 +151,7 @@ const ICON = {
 function shell(){
   $('#app').innerHTML = `<nav><div class="brand"><i>₨</i><div><span id="co"></span><small>Land advances</small></div></div>
   ${[['status','Land status'],['parties','Dealers'],['payments','Payments'],['transfers','Land transferred'],['reports','Reports']].map(([k,l])=>`<a href="#${k}" data-nav="${k}">${ICON[k]}<span>${l}</span></a>`).join('')}
-  ${isAdmin()?`<a href="/erp/m/land?manage=1">${ICON.export}<span>Load data file</span></a><a href="#activity" data-nav="activity">${ICON.activity}<span>Activity log</span></a>`:''}
+  ${isAdmin()?`<a href="/erp/m/land/users">${ICON.users}<span>Users of Land</span></a><a href="/erp/m/land?manage=1">${ICON.export}<span>Load data file</span></a><a href="#activity" data-nav="activity">${ICON.activity}<span>Activity log</span></a>`:''}
   ${MODE==='php'&&ME?`<div class="who">Signed in as <b>${esc(ME.full_name||ME.username)}</b><br>${esc((ME.role||'').replace(/^./,c=>c.toUpperCase()))}</div>`:''}
   ${MODE==='php'?'<a href="/erp" id="navout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M15 4h4v16h-4M10 8l-4 4 4 4M6 12h10"/></svg><span>FlowSuit ERP</span></a>':''}<div class="grow"></div><button class="new" id="navnew" type="button">+ New</button></nav>
   <main id="main"></main>

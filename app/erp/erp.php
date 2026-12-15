@@ -14,6 +14,7 @@ require_once __DIR__ . '/hsec-atl.php';
 require_once __DIR__ . '/hsec-atlst.php';
 require_once __DIR__ . '/hsec-mail.php';
 require_once __DIR__ . '/land.php';
+require_once __DIR__ . '/modusers.php';
 require_once __DIR__ . '/backup.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/chat.php';
@@ -803,6 +804,8 @@ function erp_handle(string $path): void
         taj_api(substr($sub, strlen('/m/receivables/api')));
     } elseif (str_starts_with($sub, '/m/hsec/api/')) {
         hsec_api(substr($sub, strlen('/m/hsec/api')));
+    } elseif (preg_match('#^/m/(hsec|receivables|land)/users$#', $sub, $m)) {
+        erp_mod_users($m[1], $post);
     } elseif ($sub === '/m/land/api') {
         land_api($post);
     } elseif ($sub === '/m/land') {
