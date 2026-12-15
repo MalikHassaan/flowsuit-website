@@ -146,6 +146,9 @@
     var head = st.at
       ? "<b>Last checked " + esc(st.at) + "</b> against " + Number(st.rows || 0).toLocaleString() + " NTNs on the FBR Active Taxpayer List (" + esc(st.source || "") + ")."
       : "<b>Not checked yet.</b> The server downloads the list from FBR once a day.";
+    var sx = st.st || {};
+    head += sx.at ? "<br>Sales tax list (STRNs): <b>" + esc(sx.at) + "</b>, " + Number(sx.rows || 0).toLocaleString() + " STRNs." : "";
+    if (sx.lastError && (!sx.at || sx.lastError.at > sx.at)) head += "<br><span style=\"color:#c8202f\">Sales tax list failed (" + esc(sx.lastError.at) + "): " + esc(sx.lastError.msg) + "</span>";
     var err = st.lastError && (!st.at || st.lastError.at > st.at)
       ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>The last check failed (" + esc(st.lastError.at) + ").</b> " + esc(st.lastError.msg) + " Supplier statuses were left as they were.</div>" : "";
     var run = stepErr ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>Reading the list your laptop sent stopped.</b> " + esc(stepErr) + " Send this to Claude.</div>"
@@ -250,9 +253,36 @@
     });
   }
   document.addEventListener("change", function (e) { if (e.target && e.target.id === "f_ntn") formLookup(); }, true);
+  function stLookup(q) {
+    return fetch(API + "?st=" + encodeURIComponent(q), { credentials: "same-origin" })
+      .then(function (r) { return r.json(); }).catch(function () { return { error: "No answer from the server." }; });
+  }
+  function stSet(id, val) { var x = document.getElementById(id); if (x && x.value !== val) { x.value = val; x.dispatchEvent(new Event("input", { bubbles: true })); x.dispatchEvent(new Event("change", { bubbles: true })); } }
+  function stHint(html) {
+    var el = document.getElementById("f_strn"); if (!el) return;
+    var h = document.getElementById("fsStHint");
+    if (!h) { h = document.createElement("div"); h.id = "fsStHint"; h.className = "hint"; h.style.marginTop = "4px"; el.parentNode.appendChild(h); }
+    h.innerHTML = html;
+  }
+  function stShow(j) {
+    if (!j || j.error) { stHint("<span style=\"color:#c8202f\">" + esc((j && j.error) || "Could not check.") + "</span>"); return; }
+    stHint(j.found ? "<b style=\"color:#0f997b\">Active on the sales tax ATL</b>" + (j.name ? " · " + esc(nameOf(j.name)) : "") + " <span class=\"muted\">(list of " + esc(j.listAt || "?") + ")</span>"
+      : "<b style=\"color:#c8202f\">Not on the sales tax ATL</b>: input tax on this supplier's bills is not claimable. <span class=\"muted\">(list of " + esc(j.listAt || "?") + ")</span>");
+    if (j.listAt) { stSet("f_stActive", j.found ? "Yes" : "No"); stSet("f_stChecked", new Date().toISOString().slice(0, 10)); }
+  }
+  // STRN typed: check it. STRN empty and an NTN typed: fill the STRN registered against that NTN.
+  document.addEventListener("change", function (e) {
+    if (!e.target || typeof F === "undefined" || !F || F.c !== "vendors") return;
+    if (e.target.id === "f_strn" && e.target.value.trim()) { stHint("Checking the sales tax list…"); stLookup(e.target.value).then(stShow); }
+    if (e.target.id === "f_ntn" && e.target.value.replace(/\D+/g, "").length >= 7 && e.target.value.replace(/\D+/g, "").length <= 8) {
+      var s = document.getElementById("f_strn");
+      if (s && !s.value.trim()) stLookup(e.target.value).then(function (j) { if (j && j.found && !s.value.trim()) { s.value = strnDash(j.strn); stShow(j); } });
+    }
+  }, true);
   // Supplier form: STRN (sales tax registration, 13 digits) gets FBR's dashes as it is typed: 17-00-1234-567-89.
   function strnDash(v) {
     var d = String(v || "").replace(/\D+/g, "").slice(0, 13), cut = [2, 2, 4, 3, 2], out = [], i = 0;
+    if (d.length && d.length < 10 && !/^\d{2}-/.test(String(v))) return d;   // a newer STRN that follows the NTN
     cut.forEach(function (n) { if (i < d.length) { out.push(d.slice(i, i + n)); i += n; } });
     return out.join("-");
   }
@@ -312,7 +342,7 @@
     if (!h) { h = document.createElement("div"); h.id = id; h.className = "hint"; h.style.marginTop = "4px"; sel.parentNode.appendChild(h); }
     var fl = v.filer === "Yes" ? "<b style=\"color:#0f997b\">Filer</b>" : v.filer === "No" ? "<b style=\"color:#c8202f\">Non-filer</b>" : "<b style=\"color:#b07600\">Not checked</b>";
     h.innerHTML = (v.ntn ? "NTN / CNIC " + esc(v.ntn) : "<b style=\"color:#b07600\">No NTN / CNIC</b>") + " · " + fl +
-      (v.fbrName ? " · FBR: " + esc(nameOf(v.fbrName)) : "") + (v.atlChecked ? " <span class=\"muted\">(checked " + esc(v.atlChecked) + ")</span>" : "");
+      (v.fbrName ? " · FBR: " + esc(nameOf(v.fbrName)) : "") + (v.strn ? " · STRN " + esc(v.strn) + (v.stActive === "Yes" ? " <b style=\"color:#0f997b\">active</b>" : v.stActive === "No" ? " <b style=\"color:#c8202f\">not active (no input tax)</b>" : "") : "") + (v.atlChecked ? " <span class=\"muted\">(checked " + esc(v.atlChecked) + ")</span>" : "");
   }
   document.addEventListener("change", function (e) { vendHint(e.target); }, true);
   document.addEventListener("input", function (e) { if (e.target && /^f_(vendor|supplier|payee)/.test(e.target.id || "")) vendHint(e.target); }, true);
@@ -397,6 +427,15 @@
     if (!f.some(function (x) { return x.k === "idType"; })) {
       nt = f.findIndex(function (x) { return x.k === "ntn"; });
       f.splice(nt, 0, { k: "idType", l: "Tax number type", t: "select", o: [["NTN", "NTN (company, AOP / partnership)"], ["CNIC", "CNIC (sole proprietor / individual)"]] });
+    }
+    // sales tax: the STRN's answer from FBR's sales tax ATL, just after the STRN
+    if (!f.some(function (x) { return x.k === "stActive"; })) {
+      var si = f.findIndex(function (x) { return x.k === "strn"; });
+      if (si >= 0) {
+        f[si].hint = "Sales tax registration no. from the supplier's sales tax invoice. Checked against FBR's sales tax Active Taxpayer List; found from the NTN when left empty.";
+        f.splice(si + 1, 0, { k: "stActive", l: "Active on the sales tax ATL?", t: "select", o: ["Yes", "No", "Not checked"], hint: "Input sales tax is claimable only from a supplier active on this list." },
+          { k: "stChecked", l: "Sales tax ATL checked on", t: "date" });
+      }
     }
     // the FBR answer kept with the supplier, just below the NTN
     if (!f.some(function (x) { return x.k === "fbrName"; })) {
