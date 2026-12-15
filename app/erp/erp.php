@@ -13,6 +13,7 @@ require_once __DIR__ . '/hsec-qb.php';
 require_once __DIR__ . '/hsec-atl.php';
 require_once __DIR__ . '/hsec-atlst.php';
 require_once __DIR__ . '/hsec-mail.php';
+require_once __DIR__ . '/land.php';
 require_once __DIR__ . '/backup.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/chat.php';
@@ -33,6 +34,7 @@ function erp_modules(): array
     return [
         'receivables' => ['name' => 'TAJ Receivables', 'icon' => 'ledger', 'ready' => true, 'about' => 'TAJ Residencia receivable and recovery dashboards.'],
         'hsec'        => ['name' => 'HSEC ERP', 'icon' => 'chart', 'ready' => true, 'about' => 'HSEC restructure finance ERP: vouchers, ledgers, payables, payroll and statements.', 'edit' => 'View and edit'],
+        'land'        => ['name' => 'Land Advances', 'icon' => 'map', 'ready' => true, 'about' => 'TAJ Residencia land purchases: dealers, deals, land, payments and transfers.', 'edit' => 'View and edit'],
         'attendance'  => ['name' => 'Attendance', 'icon' => 'clock', 'ready' => true, 'about' => 'Check in and out, your month, leave and corrections. HR sees the whole team.',
                           'none' => 'Own attendance only', 'view' => 'See the whole team', 'edit' => 'HR: manage the team'],
         'reports'     => ['name' => 'Reports',     'icon' => 'sheet',  'ready' => true,  'about' => 'Upload Excel or CSV reports and share them with your team.'],
@@ -51,7 +53,7 @@ function erp_live_modules(): array
 const ERP_CLIENT_NAME = 'TAJ Residencia'; // shown on the sign-in screens
 
 // The systems a person can land on after signing in, in the order tried when none is picked for them.
-const ERP_SYSTEMS = ['receivables' => 'TAJ Residencia: Receivable & Recovery ERP', 'hsec' => 'HSEC PVT. LTD: HSEC ERP'];
+const ERP_SYSTEMS = ['receivables' => 'TAJ Residencia: Receivable & Recovery ERP', 'hsec' => 'HSEC PVT. LTD: HSEC ERP', 'land' => 'TAJ Residencia: Land Advances'];
 
 const ERP_LEVELS = ['view' => 'View only', 'edit' => 'View and upload'];
 
@@ -796,6 +798,10 @@ function erp_handle(string $path): void
         taj_api(substr($sub, strlen('/m/receivables/api')));
     } elseif (str_starts_with($sub, '/m/hsec/api/')) {
         hsec_api(substr($sub, strlen('/m/hsec/api')));
+    } elseif ($sub === '/m/land/api') {
+        land_api($post);
+    } elseif ($sub === '/m/land') {
+        land_module($post);
     } elseif ($sub === '/m/hsec' || $sub === '/m/hsec/app') {
         hsec_module($sub === '/m/hsec/app', $post);
     } elseif ($sub === '/m/receivables' || $sub === '/m/receivables/dashboard') {
