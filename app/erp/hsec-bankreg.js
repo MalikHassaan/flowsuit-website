@@ -5,6 +5,8 @@
 // else the first company. Runs for an admin a few seconds after the records load, then every minute, so accounts
 // added later appear too. Accounts set "Show in pick lists? No" are left out. Opening balance stays blank: the books
 // balance is whatever is already posted to the ledger account.
+// A record the user deletes stays deleted (hassan, 2026-12-15: "want to delete it or edit it"): deleting a banks record
+// remembers its ledger account in settings record "bankreg" (skip list), and the auto-add leaves those accounts out.
 (function () {
   /* global Store, S, ENTS, isPost, toast */
   var safe = function (f, d) { try { return f(); } catch (e) { return d; } };
@@ -27,6 +29,7 @@
     var D = Store.data; if (!D || !D.accounts || !D.accounts.length || !D.banks) return;
     var linked = {}, ids = {};
     D.banks.forEach(function (b) { if (b.glAcc) linked[b.glAcc] = 1; ids[b.id] = 1; });
+    skipList().forEach(function (g) { linked[g] = 1; });
     var todo = D.accounts.filter(function (a) {
       return safe(function () { return isPost(a); }, a.posting !== "Header") && /^(1210|2208)\d+$/.test(String(a.code)) && !/cash in hand|petty/i.test(a.name || "")
         && a.hidden !== "Yes" && !linked[a.id] && !ids["bk-" + a.id];
@@ -46,8 +49,29 @@
     if (made) safe(function () { toast(made + " bank account" + (made > 1 ? "s" : "") + " from the chart of accounts added to Bank accounts & facilities."); });
   }
 
+  function skipRec() { return ((Store.data && Store.data.settings) || []).find(function (r) { return r.id === "bankreg"; }) || null; }
+  function skipList() { var r = skipRec(); return (r && Array.isArray(r.skip)) ? r.skip : []; }
+  function wrapRemove() {
+    if (Store.remove && !Store.remove.fsBankreg) {
+      var old = Store.remove;
+      Store.remove = function (c, id) {
+        var b = c === "banks" && (Store.data.banks || []).find(function (x) { return x.id === id; });
+        var p = old.apply(this, arguments);
+        if (b && b.glAcc && skipList().indexOf(b.glAcc) < 0) {
+          Promise.resolve(p).then(function () {
+            var r = skipRec(), rec = Object.assign({ id: "bankreg" }, r || {}, { skip: skipList().concat([b.glAcc]) });
+            return Store.save("settings", rec);
+          }).catch(function (e) { console.warn("bank register skip list", e); });
+        }
+        return p;
+      };
+      Store.remove.fsBankreg = 1;
+    }
+  }
+
   function start() {
     if (typeof Store === "undefined" || !Store.data || !Store.data.accounts || !Store.data.accounts.length) return false;
+    wrapRemove();
     setTimeout(function () { run().catch(function () {}); }, 4000);
     setInterval(function () { if (!document.hidden) run().catch(function () {}); }, 60000);
     return true;
