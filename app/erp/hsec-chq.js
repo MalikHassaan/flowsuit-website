@@ -85,6 +85,25 @@
       (home ? "<a href=\"#e_ap/" + C + "\" class=\"btn sm\" data-chqgo=\"1\">Open Cheques issued</a>" : "") + "</div>";
   }
 
+  // Home: a row of dashboard cards only (hassan 2026-12-15: "show like a dashboard, not the details");
+  // the bank table and cheque list stay on Payables › Cheques issued. Each card opens that list.
+  function homeHtml() {
+    var x = dueSoon(), sec = D(C).filter(function (r) { return isSec(r) && state(r).k === "sec"; });
+    if (!x.rows.length && !sec.length) return "";
+    var sum = function (a) { return a.reduce(function (s, r) { return s + n(r.amount); }, 0); };
+    var late = x.rows.filter(function (r) { return state(r).k === "due"; }), soon = x.rows.filter(function (r) { return state(r).k === "soon"; });
+    var short = Object.keys(x.g).reduce(function (s, b) { var d = x.g[b].a - bankBal(b); return s + (d > 0 ? d : 0); }, 0);
+    var card = function (cls, t, a, sub) {
+      return "<a href=\"#e_ap/" + C + "\" data-chqgo=\"1\" class=\"kpi fs-chqk" + (cls ? " " + cls : "") + "\"><span>" + t + "</span><b>" + a + "</b><small>" + sub + "</small></a>";
+    };
+    return "<div class=\"kpis fs-chqkpis\">" +
+      (late.length ? card("bad", "Cheques past their date", "Rs " + fmt(sum(late)), late.length + " cheque" + (late.length === 1 ? "" : "s") + ", make the BPV") : "") +
+      card(soon.length ? "warn" : "", "Cheques due in 30 days", "Rs " + fmt(sum(soon)), soon.length + " cheque" + (soon.length === 1 ? "" : "s")) +
+      (x.rows.length ? card(short > 0 ? "bad" : "good", "Bank short for these cheques", short > 0 ? "Rs " + fmt(short) : "None", "against balance in books") : "") +
+      (sec.length ? card("", "Security cheques held by vendors", "Rs " + fmt(sum(sec)), sec.length + " cheque" + (sec.length === 1 ? "" : "s")) : "") +
+      "</div>";
+  }
+
   function defs() {
     S[C] = { title: "Cheque issued", fields: [
       { k: "chqNo", l: "Register no.", req: 1 }, { k: "entity", l: "Company", t: "entity", req: 1 },
@@ -196,7 +215,7 @@
       // only for people who handle payments or banks (hassan, 2026-11-26: "remove these cheque details from Umaiza's
       // ID as she is in sales"): everyone else's areas leave out Payables, Bank and Cash reports
       var M = window.FS_MODS, mayPay = !Array.isArray(M) || ["e_ap", "e_bank", "r_cash"].some(function (k) { return M.indexOf(k) >= 0; });
-      return function () { var h = old.apply(this, arguments); try { return typeof h === "string" && mayPay ? alertHtml(true) + h : h; } catch (e) { return h; } };
+      return function () { var h = old.apply(this, arguments); try { return typeof h === "string" && mayPay ? homeHtml() + h : h; } catch (e) { return h; } };
     })(dashboard);
     // the register: the same alert above the list
     new MutationObserver(function () {
@@ -219,7 +238,9 @@
 
     var css = document.createElement("style");
     css.textContent = ".fs-chqal{margin:0 0 14px;padding:12px 14px;border:1px solid #f59e0b;border-left:5px solid #d97706;border-radius:10px;background:#fffbeb;font-size:13px}" +
-      ".fs-chqal table{margin:8px 0;background:#fff}.fs-chqnext{margin:6px 0;line-height:1.5}.fs-chqal .btn{margin-top:6px}";
+      ".fs-chqal table{margin:8px 0;background:#fff}.fs-chqnext{margin:6px 0;line-height:1.5}.fs-chqal .btn{margin-top:6px}" +
+      "a.fs-chqk{text-decoration:none;color:inherit;cursor:pointer}a.fs-chqk:hover{border-color:#94a3b8}.fs-chqk small{color:#64748b}" +
+      ".fs-chqk.bad{border-top:3px solid #dc2626}.fs-chqk.bad b{color:#b91c1c}.fs-chqk.warn{border-top:3px solid #d97706}.fs-chqk.good{border-top:3px solid #16a34a}";
     document.head.appendChild(css);
     scheduleRender();
     return true;
