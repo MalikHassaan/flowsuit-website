@@ -359,8 +359,24 @@ function land_api(bool $post): void
             $need('admin');
             land_out(['log' => $db->query('SELECT * FROM land_log ORDER BY id DESC LIMIT 500')->fetchAll()]);
         }
-        if (in_array($action, ['users', 'user_save', 'my_password'], true)) {
-            throw new RuntimeException('People and passwords are managed in FlowSuit ERP: Users and access, and your account page.');
+        // Users of Land, inside the app (hassan 2026-12-15: "user management should open here only for the land"):
+        // the same ERP access records as Users and access, but only the Land row of each person.
+        if ($action === 'users') {
+            $need('admin');
+            land_out(['users' => erp_mod_people($me, 'land'), 'levels' => erp_mod_levels($me, 'land')]);
+        }
+        if ($action === 'user_save') {
+            $need('admin');
+            $u = is_array($in['user'] ?? null) ? $in['user'] : [];
+            if (!empty($u['id'])) {
+                erp_mod_set($me, 'land', (int) $u['id'], (string) ($u['level'] ?? ''));
+                land_out(['ok' => true]);
+            }
+            $inv = erp_mod_add($me, 'land', (string) ($u['name'] ?? ''), (string) ($u['email'] ?? ''), (string) ($u['level'] ?? ''));
+            land_out(['ok' => true, 'invite' => ['link' => $inv['link'], 'sent' => (bool) $inv['sent']]]);
+        }
+        if ($action === 'my_password') {
+            throw new RuntimeException('Change your password from your FlowSuit account page.');
         }
         throw new RuntimeException('Unknown action');
     } catch (Throwable $ex) {
