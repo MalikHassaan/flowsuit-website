@@ -1043,7 +1043,7 @@ try {
             $res = @{ more = $true }
         }
     } while ($res.more)
-    # The sales tax list (STRNs), on its own: a failure here is noted but does not undo the income tax check.
+    # The sales tax list, on its own: a failure here is noted but does not undo the income tax check.
     $stFile = Join-Path $folder 'ATL-ST.xlsx'
     try {
         Invoke-WebRequest -Uri $fbrSt -OutFile $stFile -UseBasicParsing -TimeoutSec 1800 -UserAgent 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
@@ -1063,8 +1063,8 @@ try {
             }
         } finally { $fs.Close() }
         if ($sres.error) { throw $sres.error }
-        Note ('OK sales tax: ' + $sres.rows + ' STRNs read. Suppliers: ' + $sres.counts.active + ' active, ' + $sres.counts.inactive + ' not active, ' + $sres.counts.filled + ' STRNs filled from NTN.')
-        if (-not $Run) { Write-Host ('Sales tax list: ' + $sres.rows + ' STRNs read.') }
+        Note ('OK sales tax: ' + $sres.rows + ' registered persons read. Suppliers: ' + $sres.counts.active + ' active, ' + $sres.counts.inactive + ' not active, ' + $sres.counts.none + ' without NTN / CNIC / STRN.')
+        if (-not $Run) { Write-Host ('Sales tax list: ' + $sres.rows + ' registered persons read.') }
     } catch {
         Note ('FAILED sales tax list: ' + $_.Exception.Message)
         if (-not $Run) { Write-Host ('Sales tax list failed: ' + $_.Exception.Message) }
