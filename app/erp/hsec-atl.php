@@ -26,6 +26,16 @@ function atl_dir(): string
 }
 
 // The key an NTN or CNIC is matched on: a 13-digit CNIC as is, an NTN as its first 7 digits (with or without the check digit).
+// Column letters to a 0-based number: A => 0, B => 1, AA => 26.
+function atl_colno(string $l): int
+{
+    $n = 0;
+    foreach (str_split(strtoupper($l)) as $ch) {
+        $n = $n * 26 + ord($ch) - 64;
+    }
+    return $n - 1;
+}
+
 function atl_key(string $s): string
 {
     $d = preg_replace('/\D+/', '', $s);
@@ -283,32 +293,74 @@ function atl_scan_step(string $file, array &$S, float $deadline = INF): bool
     while ($S['phase'] === 'sheets') {
         $p = preg_quote($S['pw'] ?? '', '#');
         $r = atl_stream($file, $S['sheets'][$S['sheet']], $S['off'], '<' . ($S['pw'] ?? '') . 'row', function (string $c) use (&$S, $keys, $p) {
-            // Excel writes each cell's address (r="B5"). FBR's own file does not, and may put t= before r=, so without
-            // addresses the second cell of each row is the NTN.
+            // Each row's cells in column order (from r="B5" when Excel wrote addresses, else by position). The NTN
+            // column is found from the heading row ("NTN"), so a file with its columns moved still reads (hassan
+            // 2026-12-15: FBR's new file gave 0 NTNs with the fixed second column); without a heading it is column B.
             $cells = [];
-            if (str_contains($c, ' r="B')) {
-                preg_match_all('#<' . $p . 'c\b([^>]*\br="B\d+"[^>]*)>(?:<' . $p . 'v>([^<]*)</' . $p . 'v>|<' . $p . 'is><' . $p . 't[^>]*>([^<]*)</' . $p . 't>)#', $c, $m, PREG_SET_ORDER);
-                foreach ($m as $x) {
-                    $cells[] = [$x[1], ($x[2] ?? '') !== '' ? $x[2] : ($x[3] ?? ''), ($x[2] ?? '') !== '', ''];
+            preg_match_all('#<' . $p . 'row\b[^>]*>(.*?)</' . $p . 'row>#s', $c, $rows);
+            foreach ($rows[1] as $row) {
+                if (!preg_match_all('#<' . $p . 'c\b([^>]*?)(?:/>|>(.*?)</' . $p . 'c>)#s', $row, $m, PREG_SET_ORDER)) {
+                    continue;
                 }
-            } else {
-                preg_match_all('#<' . $p . 'row\b[^>]*>(.*?)</' . $p . 'row>#s', $c, $rows);
-                foreach ($rows[1] as $row) {
-                    if (!preg_match_all('#<' . $p . 'c\b([^>]*?)(?:/>|>(.*?)</' . $p . 'c>)#s', $row, $m, PREG_SET_ORDER) || !isset($m[1])) {
-                        continue;
-                    }
-                    $attr = $m[1][1];
-                    $in = $m[1][2] ?? '';
-                    $name = preg_match('#>([^<>]+)</#', $m[2][2] ?? '', $y) ? trim(html_entity_decode($y[1], ENT_QUOTES | ENT_XML1)) : '';
-                    $biz = preg_match('#>([^<>]+)</#', $m[3][2] ?? '', $y) ? trim(html_entity_decode($y[1], ENT_QUOTES | ENT_XML1)) : '';
-                    if ($biz !== '' && strcasecmp($biz, $name) !== 0) {
-                        $name = $name === '' ? $biz : $name . ' / ' . $biz;
-                    }
+                $vals = [];
+                foreach ($m as $i => $x) {
+                    $col = preg_match('#\br=["\']([A-Z]+)\d+#', $x[1], $rc) ? atl_colno($rc[1]) : $i;
+                    $in = $x[2] ?? '';
                     if (preg_match('#<' . $p . 'v>([^<]*)</' . $p . 'v>#', $in, $v)) {
-                        $cells[] = [$attr, $v[1], true, $name];
-                    } elseif (preg_match('#<' . $p . 't[^>]*>([^<]*)</' . $p . 't>#', $in, $v)) {
-                        $cells[] = [$attr, $v[1], false, $name];
+                        $vals[$col] = [$x[1], $v[1], true];
+                    } elseif (preg_match_all('#<' . $p . 't[^>]*>([^<]*)</' . $p . 't>#', $in, $v)) {
+                        $vals[$col] = [$x[1], implode('', $v[1]), false];
                     }
+                }
+                $txt = fn($k) => isset($vals[$k]) && !($vals[$k][2] && str_contains($vals[$k][0], 't="s"'))
+                    ? trim(html_entity_decode($vals[$k][1], ENT_QUOTES | ENT_XML1)) : '';
+                if (!isset($S['cols'][$S['sheet']])) {
+                    foreach ($vals as $k => $_) {
+                        if (preg_match('#^(ntn|ntn[ _/-]*(no|number|cnic)?|registration[ _]*no|cnic[ _/-]*ntn)$#i', $txt($k))) {
+                            $nc = ['ntn' => $k, 'name' => -1, 'biz' => -1];
+                            foreach ($vals as $j => $_x) {
+                                $h = $txt($j);
+                                if ($nc['name'] < 0 && preg_match('#^(taxpayer[ _]*)?name$#i', $h)) {
+                                    $nc['name'] = $j;
+                                } elseif ($nc['biz'] < 0 && preg_match('#business#i', $h)) {
+                                    $nc['biz'] = $j;
+                                }
+                            }
+                            $S['cols'][$S['sheet']] = $nc;
+                            if (empty($S['head'])) {
+                                $S['head'] = implode('|', array_map($txt, array_keys($vals)));
+                            }
+                            continue 2;
+                        }
+                    }
+                    if (empty($S['head'])) {
+                        $S['head'] = implode('|', array_map($txt, array_slice(array_keys($vals), 0, 8)));
+                    }
+                    if ($vals) {
+                        $S['cols'][$S['sheet']] = ['ntn' => 1, 'name' => 2, 'biz' => 3];   // no heading row: column B
+                    }
+                }
+                $nc = $S['cols'][$S['sheet']] ?? ['ntn' => 1, 'name' => 2, 'biz' => 3];
+                if (!isset($vals[$nc['ntn']])) {
+                    if (empty($S['shape']) && $vals) {
+                        // the layout of one data row, letters and digits masked, for the error message
+                        $S['shape'] = implode('|', array_map(fn($k) => preg_replace(['/[A-Za-z]/', '/\d/'], ['a', '9'], mb_substr($txt($k), 0, 15)), array_slice(array_keys($vals), 0, 6)));
+                    }
+                    continue;
+                }
+                $name = $nc['name'] >= 0 ? $txt($nc['name']) : '';
+                $biz = $nc['biz'] >= 0 ? $txt($nc['biz']) : '';
+                if ($biz !== '' && strcasecmp($biz, $name) !== 0) {
+                    $name = $name === '' ? $biz : $name . ' / ' . $biz;
+                }
+                [$attr, $val, $isV] = $vals[$nc['ntn']];
+                // numbers Excel stored as 1234567.0 or 1.2345671E+7
+                if ($isV && !str_contains($attr, 't="s"') && preg_match('/^\d+(\.\d+)?(E\+?\d+)?$/i', $val)) {
+                    $val = sprintf('%.0f', (float) $val);
+                }
+                $cells[] = [$attr, $val, $isV, $name];
+                if (empty($S['shape']) && atl_key(html_entity_decode($val, ENT_QUOTES | ENT_XML1)) === '' && !str_contains($attr, 't="s"')) {
+                    $S['shape'] = implode('|', array_map(fn($k) => preg_replace(['/[A-Za-z]/', '/\d/'], ['a', '9'], mb_substr($txt($k), 0, 15)), array_slice(array_keys($vals), 0, 6)));
                 }
             }
             $add = [];
@@ -357,7 +409,7 @@ function atl_scan(string $file, array $keys): array
     $S = atl_scan_init($file, $keys);
     while (!atl_scan_step($file, $S)) {
     }
-    return ['found' => $S['found'], 'rows' => $S['rows']];
+    return ['found' => $S['found'], 'rows' => $S['rows'], 'tags' => $S['tags'] ?? '', 'head' => $S['head'] ?? '', 'shape' => $S['shape'] ?? ''];
 }
 
 // Every supplier (all companies), with the key its NTN field gives.
@@ -412,7 +464,7 @@ function atl_apply_found(array $scan, string $source, float $t0): array
     $sup = atl_suppliers($db);
     $lookup = $scan['rows'] >= ATL_MIN_ROWS ? atl_lookup_finish() : 0;
     if ($scan['rows'] < ATL_MIN_ROWS) {
-        throw new RuntimeException('The downloaded file has only ' . number_format($scan['rows']) . ' NTNs, so it is not the full ATL. Suppliers were not changed.' . (!empty($scan['tags']) ? ' (' . trim($scan['tags']) . ')' : ''));
+        throw new RuntimeException('The downloaded file has only ' . number_format($scan['rows']) . ' NTNs, so it is not the full ATL. Suppliers were not changed.' . (!empty($scan['tags']) ? ' (' . trim($scan['tags']) . ')' : '') . (!empty($scan['head']) ? ' Headings: ' . $scan['head'] . '.' : '') . (!empty($scan['shape']) ? ' A row looks like: ' . $scan['shape'] . '.' : ''));
     }
     $today = date('Y-m-d');
     $res = [];
@@ -732,7 +784,7 @@ function atl_upload_step(): array
             $step = $S['phase'] === 'strings' ? 'texts' : 'sheet ' . ($S['sheet'] + 1) . ' of ' . count($S['sheets']);
             return ['ok' => true, 'more' => true, 'at' => $step, 'rows' => $S['rows'], 'pct' => atl_progress($S)];
         }
-        $n = atl_apply_found(['found' => $S['found'], 'rows' => $S['rows'], 'tags' => $S['tags'] ?? ''], 'Laptop download, ' . $S['mb'] . ' MB', (float) $S['t0']);
+        $n = atl_apply_found(['found' => $S['found'], 'rows' => $S['rows'], 'tags' => $S['tags'] ?? '', 'head' => $S['head'] ?? '', 'shape' => $S['shape'] ?? ''], 'Laptop download, ' . $S['mb'] . ' MB', (float) $S['t0']);
         @unlink($file);
         @unlink($dir . '/scan.json');
         return ['ok' => true, 'more' => false, 'rows' => $S['rows']] + $n;
