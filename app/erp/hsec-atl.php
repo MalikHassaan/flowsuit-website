@@ -735,7 +735,7 @@ function atl_api(array $me, string $method): void
         clearstatcache();
         $st['running'] = is_file($sf) && time() - filemtime($sf) < 3600 && $done < filemtime($sf);
         $st['due'] = atl_due();
-        $st['admin'] = (bool) $me['is_admin'];
+        $st['admin'] = erp_can($me, 'hsec', 'admin');
         $st['laptop'] = erp_setting('atl_key') !== null;
         $st['pending'] = is_file(atl_dir() . '/scan.json') && is_file(atl_dir() . '/atl.upload');
         $st['st'] = atl_st_status();
@@ -752,20 +752,20 @@ function atl_api(array $me, string $method): void
         taj_json(atl_namematch(!empty($in['restart'])));
     }
     if (!empty($in['diping'])) {
-        if (!$me['is_admin']) {
+        if (!erp_can($me, 'hsec', 'admin')) {
             taj_json(['error' => 'Only an admin can test the FBR connection.']);
         }
         taj_json(atl_di_ping());
     }
     if (!empty($in['script'])) {
-        if (!$me['is_admin']) {
+        if (!erp_can($me, 'hsec', 'admin')) {
             taj_json(['error' => 'Only an admin can make the laptop script.']);
         }
         $key = bin2hex(random_bytes(24));
         erp_setting_set('atl_key', hash('sha256', $key));
         taj_json(['ok' => true, 'name' => 'flowsuit-fbr-atl.ps1', 'b64' => base64_encode(atl_script($key))]);   // base64: no path rewriting
     }
-    $force = !empty($in['force']) && $me['is_admin'];
+    $force = !empty($in['force']) && erp_can($me, 'hsec', 'admin');
     if (!$force && !atl_due()) {
         taj_json(['ok' => true, 'started' => false]);
     }

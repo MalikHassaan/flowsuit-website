@@ -171,7 +171,7 @@ function hsec_att_api(array $me, string $sub, string $method): void
         if (!$r || !hsec_att_doc_ok($me, $r['coll'], $r['doc_id'])) {
             taj_fail(404, 'not_found', 'File not found');
         }
-        if (!$me['is_admin'] && (int) $r['by_user'] !== (int) $me['id']) {
+        if (!erp_can($me, 'hsec', 'admin') && (int) $r['by_user'] !== (int) $me['id']) {
             taj_fail(403, 'permission_denied', 'Only the person who attached it, or an admin, can remove this file');
         }
         $db->prepare('UPDATE hsec_atts SET deleted_by = ?, deleted_at = ? WHERE id = ?')->execute([(int) $me['id'], erp_now(), (int) $r['id']]);

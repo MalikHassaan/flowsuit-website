@@ -177,6 +177,7 @@ table.data { width: 100%; border-collapse: collapse; font-size: .88rem; }
 .lvl-edit { background: var(--ok-soft); color: #166534; }
 .lvl-view { background: var(--brand-soft); color: var(--brand); }
 .lvl-none { background: #f1f5f9; color: #94a3b8; }
+.lvl-admin { background: #fef3c7; color: #92400e; }
 .form-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; }
 .checks { display: grid; gap: 8px; }
 .check { display: flex !important; gap: 10px; align-items: center; font-weight: 500 !important; }

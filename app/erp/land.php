@@ -3,7 +3,8 @@
 // ERP, the way HSEC and TAJ are (hassan 2026-12-15: "make it like hsec and taj is built"). It came as a stand-alone
 // PHP + MySQL app (LAND-ADVANCES-GODADDY-FINAL.zip); here its screens (app/erp/land/app.js + land.css) run on the ERP
 // sign-in and per-user access, and its records live in erp.sqlite (tables land_*), so they are in the ERP backups and
-// the test ERP. Access: View only = viewer, View and edit = editor, ERP admin = admin (deletes, company name, activity).
+// the test ERP. Access: View only = viewer, View and edit = editor, Admin of Land or ERP admin = admin (deletes,
+// company name, activity log, loading data).
 // The records are never in the repository: an admin loads them once from the app's schema.sql at /erp/m/land?manage=1.
 
 const LAND_TABLES = [
@@ -36,7 +37,7 @@ function land_db(): PDO
 // The app's own role, from the person's ERP access.
 function land_role(array $me): string
 {
-    return $me['is_admin'] ? 'admin' : (erp_can($me, 'land', 'edit') ? 'editor' : 'viewer');
+    return erp_can($me, 'land', 'admin') ? 'admin' : (erp_can($me, 'land', 'edit') ? 'editor' : 'viewer');
 }
 
 function land_log(array $me, string $action, string $tbl, int $id, string $summary): void
@@ -65,8 +66,8 @@ function land_module(bool $post): void
     }
     $counts = land_counts();
     $empty = array_sum($counts) === 0;
-    if ($post || isset($_GET['manage']) || ($empty && $me['is_admin'])) {
-        if (!$me['is_admin']) {
+    if ($post || isset($_GET['manage']) || ($empty && erp_can($me, 'land', 'admin'))) {
+        if (!erp_can($me, 'land', 'admin')) {
             erp_forbidden($module);
         }
         $errors = [];

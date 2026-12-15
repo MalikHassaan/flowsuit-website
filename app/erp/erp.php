@@ -32,9 +32,9 @@ const ERP_MAX_UPLOAD = 8 * 1024 * 1024; // bytes
 function erp_modules(): array
 {
     return [
-        'receivables' => ['name' => 'TAJ Receivables', 'icon' => 'ledger', 'ready' => true, 'about' => 'TAJ Residencia receivable and recovery dashboards.'],
-        'hsec'        => ['name' => 'HSEC ERP', 'icon' => 'chart', 'ready' => true, 'about' => 'HSEC restructure finance ERP: vouchers, ledgers, payables, payroll and statements.', 'edit' => 'View and edit'],
-        'land'        => ['name' => 'Land Advances', 'icon' => 'map', 'ready' => true, 'about' => 'TAJ Residencia land purchases: dealers, deals, land, payments and transfers.', 'edit' => 'View and edit'],
+        'receivables' => ['name' => 'TAJ Receivables', 'icon' => 'ledger', 'ready' => true, 'about' => 'TAJ Residencia receivable and recovery dashboards.', 'admin' => 'Admin of TAJ: file, audit trail, rules, hidden reports'],
+        'hsec'        => ['name' => 'HSEC ERP', 'icon' => 'chart', 'ready' => true, 'about' => 'HSEC restructure finance ERP: vouchers, ledgers, payables, payroll and statements.', 'edit' => 'View and edit', 'admin' => 'Admin of HSEC: settings, approvals, file and imports'],
+        'land'        => ['name' => 'Land Advances', 'icon' => 'map', 'ready' => true, 'about' => 'TAJ Residencia land purchases: dealers, deals, land, payments and transfers.', 'edit' => 'View and edit', 'admin' => 'Admin of Land: delete, load data, activity log'],
         'attendance'  => ['name' => 'Attendance', 'icon' => 'clock', 'ready' => true, 'about' => 'Check in and out, your month, leave and corrections. HR sees the whole team.',
                           'none' => 'Own attendance only', 'view' => 'See the whole team', 'edit' => 'HR: manage the team'],
         'reports'     => ['name' => 'Reports',     'icon' => 'sheet',  'ready' => true,  'about' => 'Upload Excel or CSV reports and share them with your team.'],
@@ -55,7 +55,9 @@ const ERP_CLIENT_NAME = 'TAJ Residencia'; // shown on the sign-in screens
 // The systems a person can land on after signing in, in the order tried when none is picked for them.
 const ERP_SYSTEMS = ['receivables' => 'TAJ Residencia: Receivable & Recovery ERP', 'hsec' => 'HSEC PVT. LTD: HSEC ERP', 'land' => 'TAJ Residencia: Land Advances'];
 
-const ERP_LEVELS = ['view' => 'View only', 'edit' => 'View and upload'];
+// 'admin' (hassan 2026-12-15): admin of one system only, offered on modules with an 'admin' label. Full ERP admin
+// (Users and access, backups, every system) stays the Admin tick on the user.
+const ERP_LEVELS = ['view' => 'View only', 'edit' => 'View and upload', 'admin' => 'Admin of this system'];
 
 // What a level is called for one module (HSEC edits records rather than uploading files).
 function erp_level_label(string $module, string $level): string
@@ -580,7 +582,10 @@ function erp_can(array $user, string $module, string $need = 'view'): bool
         return erp_can($user, 'hsec') || in_array($user['access']['attendance'] ?? '', ['view', 'edit'], true);
     }
     $level = $user['access'][$module] ?? null;
-    return $level === 'edit' || ($need === 'view' && $level === 'view');
+    if ($need === 'admin') {
+        return $level === 'admin';
+    }
+    return $level === 'edit' || $level === 'admin' || ($need === 'view' && $level === 'view');
 }
 
 function erp_redirect(string $to): void
@@ -1096,7 +1101,7 @@ function erp_user_form(?int $id, bool $post): void
         $access = [];
         foreach (array_keys(erp_modules()) as $key) {
             $level = $_POST['access'][$key] ?? '';
-            if (isset(ERP_LEVELS[$level])) {
+            if (isset(ERP_LEVELS[$level]) && ($level !== 'admin' || isset(erp_modules()[$key]['admin']))) {
                 $access[$key] = $level;
             }
         }
@@ -1225,7 +1230,7 @@ function erp_dashboard_module(bool $raw, bool $post): void
 
     $errors = [];
     if ($post && ($_POST['action'] ?? '') === 'dashboard') {
-        if (!$me['is_admin']) {
+        if (!erp_can($me, 'receivables', 'admin')) {
             erp_forbidden($module);
         }
         $up = $_FILES['dashboard'] ?? null;
@@ -1257,7 +1262,7 @@ function erp_dashboard_module(bool $raw, bool $post): void
         erp_redirect('/erp/m/receivables?manage=1#saved');
     }
     if ($post && ($_POST['action'] ?? '') === 'report_menu') {
-        if (!$me['is_admin']) {
+        if (!erp_can($me, 'receivables', 'admin')) {
             erp_forbidden($module);
         }
         $shown = (array) ($_POST['shown'] ?? []);
@@ -1273,7 +1278,7 @@ function erp_dashboard_module(bool $raw, bool $post): void
     erp_render('dashboard-host', ['me' => $me, 'module' => $module, 'hasFile' => is_file($file),
         'updated' => is_file($file) ? filemtime($file) : null, 'errors' => $errors,
         'uploads' => erp_can($me, 'receivables', 'edit') ? taj_uploads_list() : null,
-        'hidden' => $me['is_admin'] ? taj_hidden() : null]);
+        'hidden' => erp_can($me, 'receivables', 'admin') ? taj_hidden() : null]);
 }
 
 // Accepts the .html itself or a .zip holding one .html file.
