@@ -89,7 +89,9 @@
           setTimeout(go, r.busy ? 5000 : 200); return;
         }
         stepping = false; stepAt = ""; pct = 100; topBar();
-        if (r && r.error) stepErr = r.error;
+        // "No uploaded list is waiting" right after a step means the laptop (or another open page) finished reading
+        // it first: not a failure (hassan, 2026-12-16 screenshot showed it next to a fresh successful check).
+        if (r && r.error && !/No uploaded list is waiting/.test(r.error)) stepErr = r.error;
         load();
       });
     };
@@ -151,7 +153,7 @@
     if (sx.lastError && (!sx.at || sx.lastError.at > sx.at)) head += "<br><span style=\"color:#c8202f\">Sales tax list failed (" + esc(sx.lastError.at) + "): " + esc(sx.lastError.msg) + "</span>";
     var err = st.lastError && (!st.at || st.lastError.at > st.at)
       ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>The last check failed (" + esc(st.lastError.at) + ").</b> " + esc(st.lastError.msg) + " Supplier statuses were left as they were.</div>" : "";
-    var run = stepErr ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>Reading the list your laptop sent stopped.</b> " + esc(stepErr) + " Send this to Claude.</div>"
+    var run = stepErr ? "<div class=\"panel\" style=\"border-left:4px solid #c8202f;padding:10px 14px;margin:10px 0\"><b>Reading the list your laptop sent stopped.</b> " + esc(stepErr) + " Run the laptop script again. If it stops again, tell your ERP administrator.</div>"
       : stepping ? "<p><b>Reading the list your laptop sent.</b> Keep HSEC open (any screen) for a minute or two. " + esc(stepAt || "Starting…") + "</p>" + bar()
       : st.running ? "<p><b>A check is running on the server now.</b> It takes a few minutes; this page updates by itself.</p>" : "";
     var btn = st.admin && !st.laptop ? "<button class=\"btn\" id=\"fsAtlNow\"" + (st.running ? " disabled" : "") + ">Check now</button> " : "";
