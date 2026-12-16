@@ -188,13 +188,13 @@
       "</tbody><tfoot><tr><td colspan=\"5\">Total still to be paid</td><td class=\"num\"><b>" + amt(pTot) + "</b></td></tr></tfoot></table><p class=\"muted\" style=\"margin:6px 12px 10px\">Booked as payables (demand JV posted) but not paid from the bank yet. Once its bank payment voucher is posted, a demand leaves this list and shows on Unreconciled with the BPV number.</p>" :
       "<p class=\"muted\" style=\"margin:0 12px 12px\">No approved payment demands waiting to be paid from this bank.</p>");
     if (!pp) { cl.insertAdjacentHTML("afterend", "<div class=\"panel tw fs-brcl\" id=\"fsBrPend\"></div>"); pp = document.getElementById("fsBrPend"); }
-    if (pp.innerHTML !== phtml) pp.innerHTML = phtml;
+    if (pp.getAttribute("data-h") !== phtml) { pp.innerHTML = phtml; pp.setAttribute("data-h", phtml); } // what we last wrote: buttons get decorated on pointerdown
     var bar = document.getElementById("fsBrTabs");
     if (!bar) { (head || find || panel).insertAdjacentHTML("beforebegin", "<div class=\"fs-brtabs\" id=\"fsBrTabs\" role=\"tablist\"></div>"); bar = document.getElementById("fsBrTabs"); }
     var html = "<button type=\"button\" role=\"tab\" data-fsbrtab=\"un\" aria-selected=\"" + (tab === "un") + "\">Unreconciled transactions <span>" + nUn + "</span></button>" +
       "<button type=\"button\" role=\"tab\" data-fsbrtab=\"cl\" aria-selected=\"" + (tab === "cl") + "\">Reconciled transactions <span>" + nCl + "</span></button>" +
       "<button type=\"button\" role=\"tab\" data-fsbrtab=\"pp\" aria-selected=\"" + (tab === "pp") + "\">Payments still to be made <span>" + pend.length + "</span></button>";
-    if (bar.innerHTML !== html) bar.innerHTML = html;
+    if (bar.getAttribute("data-h") !== html) { bar.innerHTML = html; bar.setAttribute("data-h", html); } // what we last wrote: buttons get decorated on pointerdown
     var showUn = tab === "un";
     [head, find, panel].forEach(function (el) { if (el) { var w = showUn ? "" : "none"; if (el.style.display !== w) el.style.display = w; } });
     var w2 = tab === "cl" ? "" : "none"; if (cl.style.display !== w2) cl.style.display = w2;
@@ -401,7 +401,7 @@
         (isAdmin() ? " <button type=\"button\" class=\"btn sm danger\" id=\"fsBrUndo\">Undo reconciliation</button>" : " Only an ERP admin can undo it.")
       : "<b>🔒 A later statement (" + esc(fd(LK.rec.stmtDate)) + ") is already reconciled for this bank.</b> Reconcile statements in date order: pick a date after " + esc(fd(LK.rec.stmtDate)) + ", or ask an ERP admin to undo that reconciliation first.";
     if (!bar) { var anchor = done ? done.parentNode : document.querySelector(".ctls"); if (!anchor) return; anchor.insertAdjacentHTML("beforebegin", "<div class=\"fs-brlock\" id=\"fsBrLock\"></div>"); bar = document.getElementById("fsBrLock"); }
-    if (bar.innerHTML !== html) bar.innerHTML = html;
+    if (bar.getAttribute("data-h") !== html) { bar.innerHTML = html; bar.setAttribute("data-h", html); } // what we last wrote: buttons get decorated on pointerdown
     document.querySelectorAll("input[data-brk]").forEach(function (cb) { if (!cb.disabled) cb.disabled = true; });
     ["brSave", "brDone", "brAll", "brNone"].forEach(function (i) { var b = document.getElementById(i); if (b && !b.disabled) b.disabled = true; });
     var bal = document.getElementById("brBal"); if (bal && !bal.readOnly) bal.readOnly = true;
