@@ -14,6 +14,8 @@
   var FKEY = {}; FILES.forEach(function (s) { FKEY[key(s)] = 1; });
   // Sale, invoiced, received and balance in millions (type "money"); the collection columns in whole rupees (type "count")
   // (hassan, 2026-12-10: "collection in full rest amount in million").
+  // "Suspense" is shown as "Un-applied Receipts" (hassan, 2026-12-16); the server hook also renames it in the data.
+  var disp = function (s) { return key(s) === "suspense" ? "Un-applied Receipts" : s; };
   var label = function (k) { return MN[k % 12] + " " + Math.floor(k / 12); };
 
   // m: orders after the page filters; heads: receipt heads after the page filters ({head, sector, month, amount});
@@ -60,8 +62,8 @@
       g[2].forEach(function (k) {
         var r = by[k] || zero(), s = by[k] ? name[k] : fixed[k];
         add(t, r);
-        if (r.pc + r.pn || r.cc + r.cn) coll.push({ s: by[k] ? name[k] : fixed[k], last: r.pc + r.pn, cur: r.cc + r.cn });
-        rows.push({ cells: cells(s, g[0], r), kind: "row", f: by[k] ? { sector: name[k] } : null });
+        if (r.pc + r.pn || r.cc + r.cn) coll.push({ s: disp(by[k] ? name[k] : fixed[k]), last: r.pc + r.pn, cur: r.cc + r.cn });
+        rows.push({ cells: cells(disp(s), g[0], r), kind: "row", f: by[k] ? { sector: name[k] } : null });
       });
       add(grand, t);
       rows.push({ cells: cells(g[1], "", t), kind: "sub" });
@@ -90,7 +92,7 @@
 
   // The table must fit the page width with no scroll bar: shrink the font until it fits.
   function fit() {
-    var w = document.querySelector(".fs-secw .tw"), t = w && w.querySelector("table");
+    var w = document.querySelector(".fs-secw .tw"), t = w && w.querySelector("table"); // the page shows one of the two
     if (!t || !w.clientWidth) return;
     var f = 12; t.style.fontSize = f + "pt";
     while (t.scrollWidth > w.clientWidth + 1 && f > 6) { f -= 0.5; t.style.fontSize = f + "pt"; }
@@ -125,7 +127,48 @@
     var ps = JSON.parse(localStorage.getItem("taj-pdf3") || "null");
     if (Array.isArray(ps) && ps.indexOf("secwise") < 0 && !localStorage.getItem("taj-secw-ticked")) { ps.push("secwise"); localStorage.setItem("taj-pdf3", JSON.stringify(ps)); }
     localStorage.setItem("taj-secw-ticked", "1");
+    var ps2 = JSON.parse(localStorage.getItem("taj-pdf3") || "null");
+    if (Array.isArray(ps2) && ps2.indexOf("bankday") < 0 && !localStorage.getItem("taj-bday-ticked")) { ps2.splice(ps2.indexOf("secwise") + 1 || ps2.length, 0, "bankday"); localStorage.setItem("taj-pdf3", JSON.stringify(ps2)); }
+    localStorage.setItem("taj-bday-ticked", "1");
   } catch (e) { /* storage blocked: nothing to fix */ }
 
-  window.FS_SEC = { build: build, kpis: kpis, html: html, chart: function (X, h) { setTimeout(function () { try { chart(X, h); } catch (e) { /* tile without chart */ } }, 0); } };
+  // ---- Bank-wise daily collection (hassan, 2026-12-16: "first sheet k sath bank wise sheet b chahiey, daily date k
+  // sath", with the Bank Collection Summary print: dates down, banks across). Report month, from the Bank Collection
+  // export: one row per day that has a collection, one column per bank that collected in the month, then the total.
+  function bday(bank, cut) {
+    if (!bank || !bank.length || !cut) return null;
+    var Y = cut.getFullYear(), M = cut.getMonth(), D = cut.getDate();
+    var rows = bank.filter(function (b) { return b.date && b.date.getFullYear() === Y && b.date.getMonth() === M && b.date.getDate() <= D && +b.amount; });
+    var tot = {}, byDay = {};
+    rows.forEach(function (b) {
+      var k = String(b.bank || "Other"), d = b.date.getDate(), a = +b.amount || 0;
+      tot[k] = (tot[k] || 0) + a;
+      (byDay[d] = byDay[d] || {})[k] = (byDay[d][k] || 0) + a;
+    });
+    var banks = Object.keys(tot).filter(function (k) { return tot[k]; }).sort(function (a, b) { return tot[b] - tot[a]; });
+    var cols = [{ label: "Date", type: "text" }].concat(banks.map(function (k) { return { label: k, type: "count" }; }), [{ label: "Total", type: "count" }]);
+    var days = Object.keys(byDay).map(Number).sort(function (a, b) { return a - b; }), grand = 0;
+    var out = days.map(function (d) {
+      var x = byDay[d], t = 0, c = banks.map(function (k) { t += x[k] || 0; return x[k] || ""; });
+      grand += t;
+      return { cells: [("0" + d).slice(-2) + " " + MN[M].slice(0, 3) + " " + Y].concat(c, [t]), kind: "row" };
+    });
+    out.push({ cells: ["Total"].concat(banks.map(function (k) { return tot[k]; }), [grand]), kind: "total" });
+    var top = banks[0] || "";
+    return { table: { cols: cols, rows: out }, total: grand, days: days.length, banks: banks.length, top: top, topAmt: top ? tot[top] : 0, label: MN[M] + " " + Y, upto: D };
+  }
+  function bkpis(B, h) {
+    if (!B) return [];
+    return [{ l: B.label + " collection to date", v: h.money(B.total), s: "Bank Collection export, 1 to " + B.upto, hero: true },
+      { l: "Collection days", v: h.nf.format(B.days), s: B.days ? h.money(B.total / B.days) + " a day on average" : "" },
+      { l: "Banks collecting", v: h.nf.format(B.banks), s: "" },
+      { l: "Largest bank", v: B.top || "-", s: B.top ? h.money(B.topAmt) : "" }];
+  }
+  function bhtml(B, h) {
+    if (!B) return '<p class="callout">No bank collections in the report month. Upload the Bank Collection export under Data sources.</p>';
+    return h.kp + '<div class="fs-secw fs-bday">' + h.card("Bank-wise daily collection, " + B.label, h.table(B.table),
+      "From the Bank Collection export: each day of the report month with a collection, each bank that collected this month, in full rupees.") + "</div>";
+  }
+
+  window.FS_SEC = { build: build, kpis: kpis, html: html, bday: bday, bkpis: bkpis, bhtml: bhtml, fit: function () { setTimeout(fit, 0); }, chart: function (X, h) { setTimeout(function () { try { chart(X, h); } catch (e) { /* tile without chart */ } }, 0); } };
 })();
