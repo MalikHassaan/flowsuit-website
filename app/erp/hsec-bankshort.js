@@ -11,6 +11,7 @@
   var NOGL = ["LC / LG limit", "Lease / fleet finance limit"];
 
   function suggest(bank, acc) {
+    if (!str(bank)) return ""; // no bank chosen yet: leave the box empty (it showed "BANK")
     var d = str(acc).replace(/\D/g, ""), ab = safe(function () { return window.FS_BANKABBR(bank, acc); }, "");
     if (!ab) ab = str(bank).split(/\s+/).filter(function (w) { return !/^(bank|limited|ltd|the|of)$/i.test(w); }).map(function (w) { return w[0]; }).join("").toUpperCase().slice(0, 5);
     return ab ? ab + (d ? "-" + d.slice(-3) : "") : "";
