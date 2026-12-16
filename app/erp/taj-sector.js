@@ -135,7 +135,7 @@
   // ---- Bank-wise daily collection (hassan, 2026-12-16: "first sheet k sath bank wise sheet b chahiey, daily date k
   // sath", with the Bank Collection Summary print: dates down, banks across). Report month, from the Bank Collection
   // export: one row per day that has a collection, one column per bank that collected in the month, then the total.
-  function bday(bank, cut) {
+  function bday(bank, cut, heads, cash) {
     if (!bank || !bank.length || !cut) return null;
     var Y = cut.getFullYear(), M = cut.getMonth(), D = cut.getDate();
     var rows = bank.filter(function (b) { return b.date && b.date.getFullYear() === Y && b.date.getMonth() === M && b.date.getDate() <= D && +b.amount; });
@@ -154,8 +154,20 @@
       return { cells: [("0" + d).slice(-2) + " " + MN[M].slice(0, 3) + " " + Y].concat(c, [t]), kind: "row" };
     });
     out.push({ cells: ["Total"].concat(banks.map(function (k) { return tot[k]; }), [grand]), kind: "total" });
+    // Check against Receipt vs Applied (hassan, 2026-12-16: the two pages differed by 40,000): its cash heads are the
+    // bank names, so each bank's month total from both exports side by side shows where they differ.
+    var recon = null;
+    if (heads && heads.length && cash && cash.length) {
+      var mk = Y * 12 + M, rv = {};
+      heads.forEach(function (h) { if (h.month === mk && cash.indexOf(h.head) >= 0) rv[h.head] = (rv[h.head] || 0) + (+h.amount || 0); });
+      var all = banks.concat(Object.keys(rv).filter(function (k) { return banks.indexOf(k) < 0 && rv[k]; }));
+      var tb = 0, tr = 0, rr = all.map(function (k) { var a = tot[k] || 0, b = rv[k] || 0; tb += a; tr += b; return { cells: [k, a, b, a - b], kind: "row" }; });
+      rr.push({ cells: ["Total", tb, tr, tb - tr], kind: "total" });
+      recon = { cols: [{ label: "Bank", type: "text" }, { label: "Bank Collection (to " + D + " " + MN[M].slice(0, 3) + ")", type: "count" },
+        { label: "Receipt vs Applied, cash (whole month)", type: "count" }, { label: "Difference", type: "count" }], rows: rr, diff: tb - tr };
+    }
     var top = banks[0] || "";
-    return { table: { cols: cols, rows: out }, total: grand, days: days.length, banks: banks.length, top: top, topAmt: top ? tot[top] : 0, label: MN[M] + " " + Y, upto: D };
+    return { table: { cols: cols, rows: out }, recon: recon, total: grand, days: days.length, banks: banks.length, top: top, topAmt: top ? tot[top] : 0, label: MN[M] + " " + Y, upto: D };
   }
   function bkpis(B, h) {
     if (!B) return [];
@@ -167,7 +179,10 @@
   function bhtml(B, h) {
     if (!B) return '<p class="callout">No bank collections in the report month. Upload the Bank Collection export under Data sources.</p>';
     return h.kp + '<div class="fs-secw fs-bday">' + h.card("Bank-wise daily collection, " + B.label, h.table(B.table),
-      "From the Bank Collection export: each day of the report month with a collection, each bank that collected this month, in full rupees.") + "</div>";
+      "From the Bank Collection export: each day of the report month with a collection, each bank that collected this month, in full rupees.") +
+      (B.recon ? h.card("Check against Sector-wise Breakdown", h.table(B.recon),
+        "Sector-wise Breakdown counts cash from the Receipt vs Applied export; this page counts the Bank Collection export. " +
+        (Math.abs(B.recon.diff) < 1 ? "They agree." : "A difference means a receipt is in one export and not the other, under another head, in another month, or the two files were exported at different times.")) : "") + "</div>";
   }
 
   window.FS_SEC = { build: build, kpis: kpis, html: html, bday: bday, bkpis: bkpis, bhtml: bhtml, fit: function () { setTimeout(fit, 0); }, chart: function (X, h) { setTimeout(function () { try { chart(X, h); } catch (e) { /* tile without chart */ } }, 0); } };
