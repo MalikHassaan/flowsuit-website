@@ -245,9 +245,10 @@
   var busy = false;
   (function watch() {
     if (!document.body) return setTimeout(watch, 300);
+    // once per frame, however many changes the page makes (it ran on every key typed in a form)
     new MutationObserver(function () {
       if (busy) return; busy = true;
-      try { run(); } catch (e) { /* never break the app */ } finally { busy = false; }
+      requestAnimationFrame(function () { try { run(); } catch (e) { /* never break the app */ } finally { busy = false; } });
     }).observe(document.body, { childList: true, subtree: true });
   })();
   var css = document.createElement("style");
