@@ -51,18 +51,18 @@
     var cols = [{ label: "Sector", type: "text" }, { label: "Category", type: "text" }, { label: "No. of orders", type: "count" },
       { label: "Sale (incl. surcharges)", type: "money" }, { label: "Invoiced", type: "money" }, { label: "Received", type: "money" },
       { label: "Balance", type: "money" }, { label: "Received % of sale", type: "pct" },
-      { label: lm + " Cash", type: "count", group: lm }, { label: lm + " Non-cash", type: "count", group: lm },
-      { label: cm + " Cash", type: "count", group: cm }, { label: cm + " Non-cash", type: "count", group: cm }];
+      // cash only (hassan, 2026-12-16: "only show cash, hide the non cash column and show only cash in cards as well")
+      { label: lm + " Cash", type: "count", group: lm }, { label: cm + " Cash", type: "count", group: cm }];
     var zero = function () { return { n: 0, sale: 0, inv: 0, rec: 0, bal: 0, pc: 0, pn: 0, cc: 0, cn: 0, noSale: 0 }; };
     var add = function (t, r) { Object.keys(t).forEach(function (f) { t[f] += r[f]; }); };
-    var cells = function (lab, cat, r) { return [lab, cat, r.n, r.sale, r.inv, r.rec, r.bal, r.sale ? r.rec / r.sale : "", r.pc, r.pn, r.cc, r.cn]; };
+    var cells = function (lab, cat, r) { return [lab, cat, r.n, r.sale, r.inv, r.rec, r.bal, r.sale ? r.rec / r.sale : "", r.pc, r.cc]; };
     var rows = [], grand = zero(), coll = [];
     [["PLOT", "Total plot", plotKeys], ["FILE", "Total file", fileKeys]].forEach(function (g) {
       var t = zero();
       g[2].forEach(function (k) {
         var r = by[k] || zero(), s = by[k] ? name[k] : fixed[k];
         add(t, r);
-        if (r.pc + r.pn || r.cc + r.cn) coll.push({ s: disp(by[k] ? name[k] : fixed[k]), last: r.pc + r.pn, cur: r.cc + r.cn });
+        if (r.pc || r.cc) coll.push({ s: disp(by[k] ? name[k] : fixed[k]), last: r.pc, cur: r.cc });
         rows.push({ cells: cells(disp(s), g[0], r), kind: "row", f: by[k] ? { sector: name[k] } : null });
       });
       add(grand, t);
@@ -77,15 +77,15 @@
     var g = X.grand;
     return [{ l: "Balance, all sectors", v: h.money(g.bal), s: h.nf.format(g.n) + " orders", hero: true },
       { l: "Received % of sale", v: g.sale ? (g.rec / g.sale * 100).toFixed(1) + "%" : "-", s: h.money(g.rec) + " received" },
-      { l: label(X.prev) + " collection", v: h.money(g.pc + g.pn), s: h.money(g.pc) + " cash, " + h.money(g.pn) + " non-cash" },
-      { l: label(X.cur) + " collection", v: h.money(g.cc + g.cn), s: h.money(g.cc) + " cash, " + h.money(g.cn) + " non-cash" }];
+      { l: label(X.prev) + " cash collection", v: h.money(g.pc), s: "Receipts in the cash banks" },
+      { l: label(X.cur) + " cash collection", v: h.money(g.cc), s: "Receipts in the cash banks" }];
   }
 
   function html(X, h) {
     if (!X) return '<p class="callout">Upload the exports under Data sources to see this report.</p>';
     var ns = X.grand.noSale;
     return h.kp + '<div class="fs-secw">' + h.card("Sector-wise breakdown", h.table(X.table),
-      "Cash = receipts in the cash banks, non-cash = credit notes and rebates, as on the Collections page (Receipt vs Applied export). " +
+      "Cash = receipts in the cash banks, as on the Collections page (Receipt vs Applied export); credit notes and rebates are left out. " +
       "Sale, invoiced, received and balance in millions (M); collection in full rupees. Current month = the report month. Received % = received ÷ sale." +
       (ns ? " " + h.nf.format(ns) + " orders are only in the Paid Percentage file, so their invoiced amount is used as the sale." : "")) + "</div>";
   }
