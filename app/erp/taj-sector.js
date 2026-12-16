@@ -119,7 +119,8 @@
 
   var css = document.createElement("style");
   css.textContent = ".fs-secw table{font-size:12pt;width:100%}.fs-secw td,.fs-secw th{padding:6px 8px}.fs-secw .tw{overflow:hidden!important;max-height:none}" +
-    ".fs-secw td.t{min-width:0}body.present .fs-secw td,body.present .fs-secw th{padding:2px 6px;line-height:1.15}";
+    ".fs-secw td.t{min-width:0}body.present .fs-secw td,body.present .fs-secw th{padding:2px 6px;line-height:1.15}" +
+    "body.present .fs-recon{display:none!important}@media print{.fs-recon{display:none!important}}";
   document.head.appendChild(css);
 
   // A saved "ticked reports" list (Export PDF > Choose dashboards, Present > Ticked) predates this page, so tick it once.
@@ -180,9 +181,10 @@
     if (!B) return '<p class="callout">No bank collections in the report month. Upload the Bank Collection export under Data sources.</p>';
     return h.kp + '<div class="fs-secw fs-bday">' + h.card("Bank-wise daily collection, " + B.label, h.table(B.table),
       "From the Bank Collection export: each day of the report month with a collection, each bank that collected this month, in full rupees.") +
-      (B.recon ? h.card("Check against Sector-wise Breakdown", h.table(B.recon),
+      // a working check for the finance team: on screen only, never on slides (hassan, 2026-12-16); not in the PDF either
+      (B.recon ? '<div class="fs-recon">' + h.card("Check against Sector-wise Breakdown", h.table(B.recon),
         "Sector-wise Breakdown counts cash from the Receipt vs Applied export; this page counts the Bank Collection export. " +
-        (Math.abs(B.recon.diff) < 1 ? "They agree." : "A difference means a receipt is in one export and not the other, under another head, in another month, or the two files were exported at different times.")) : "") + "</div>";
+        (Math.abs(B.recon.diff) < 1 ? "They agree." : "A difference means a receipt is in one export and not the other, under another head, in another month, or the two files were exported at different times.")) + "</div>" : "") + "</div>";
   }
 
   window.FS_SEC = { build: build, kpis: kpis, html: html, bday: bday, bkpis: bkpis, bhtml: bhtml, fit: function () { setTimeout(fit, 0); }, chart: function (X, h) { setTimeout(function () { try { chart(X, h); } catch (e) { /* tile without chart */ } }, 0); } };
