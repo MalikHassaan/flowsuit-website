@@ -131,3 +131,5 @@ html:has(#frm) .drawer{padding-bottom:150px!important}
 #fs-chat .fsc-toast span{flex:1;font-size:13px;line-height:1.35;color:#334155}
 #fs-chat .fsc-toast b{color:#0f172a}
 #fs-chat .fsc-toast .fsc-tx{font-style:normal;font-size:18px;color:#94a3b8;padding:0 2px}
+/* room under the last row so the chat button never sits on an amount (hassan, 2026-12-16) */
+main#main{padding-bottom:110px!important}
