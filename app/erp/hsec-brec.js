@@ -414,15 +414,23 @@
       if (typeof toast === "function") toast(LK.k === "done" ? "This reconciliation is locked." : "A later statement is already reconciled for this bank.");
       return;
     }
-    if (t.id === "fsBrUndo" && LK && LK.k === "done" && isAdmin()) {
-      e.preventDefault(); e.stopImmediatePropagation();
+    if (t.closest("#fsBrUndo")) { e.preventDefault(); e.stopImmediatePropagation(); undo(t.closest("#fsBrUndo")); }
+  }, true);
+  // Undo also fires on pointerup over the button (hassan, 2026-12-16 "button not working"): the page re-renders parts of
+  // itself while a button is pressed, which can swap the button out before the browser makes a click from it.
+  document.addEventListener("pointerup", function (e) { var b = e.target && e.target.closest && e.target.closest("#fsBrUndo"); if (b && e.button === 0) undo(b); }, true);
+  var undoing = 0;
+  function undo(t) {
+    if (undoing || !(LK && LK.k === "done" && isAdmin())) return;
+    undoing = 1;
+    {
       var nm = (typeof approverName === "function" && approverName()) || (window.FS_BRIDGE && window.FS_BRIDGE.name) || "admin";
       t.disabled = true;
       Store.save("bankrecs", Object.assign({}, LK.rec, { status: "Draft", undone: (LK.rec.undone || []).concat([{ name: nm, at: new Date().toISOString() }]) }))
-        .then(function () { if (typeof toast === "function") toast("Reconciliation undone. It is a draft again."); LK = null; if (typeof render === "function") render(); },
-          function (er) { t.disabled = false; if (typeof toast === "function") toast((er && er.message) || "Could not undo it."); });
+        .then(function () { undoing = 0; if (typeof toast === "function") toast("Reconciliation undone. It is a draft again."); LK = null; if (typeof render === "function") render(); },
+          function (er) { undoing = 0; t.disabled = false; if (typeof toast === "function") toast((er && er.message) || "Could not undo it."); });
     }
-  }, true);
+  }
   document.addEventListener("keydown", function (e) { if (LK && e.target && e.target.id === "brBal") { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
   // on a voucher: the reconciliations that cleared it
   function jvMark() {
