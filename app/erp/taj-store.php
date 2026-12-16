@@ -380,10 +380,58 @@ function taj_sector_hooks(string $html): string
     return $html;
 }
 
+// Bank-wise daily collection page after Sector-wise Breakdown (hassan, 2026-12-16), from FS_SEC.bday in taj-sector.js.
+// Runs after taj_sector_hooks (its anchors include "secwise"); nothing changes unless every anchor is found once.
+function taj_bankday_hooks(string $html): string
+{
+    $s = 'window.FS_SEC && FS_SEC.bday';
+    $pairs = [
+        '      fssec: window.FS_SEC ? FS_SEC.build(' => "      fsbday: $s ? FS_SEC.bday(model.bank, cut) : null,\n$0",
+        '    ["pace", "Collection Pace", "Collection control",'
+            => "    [\"bankday\", \"Bank-wise Daily Collection\", \"Overview\", \"Bank-wise daily collection\", \"Each day of the report month down, each bank across, from the Bank Collection export.\", \"TAJ Residencia - Bank-wise daily collection as at\"],\n$0",
+        '"Overview", ["summary", "secwise", "till",' => '"Overview", ["summary", "secwise", "bankday", "till",',
+        'var PDF_ORDER = FS_KEEP(["summary", "secwise", ' => 'var PDF_ORDER = FS_KEEP(["summary", "secwise", "bankday", ',
+        '    secwise: { charts: {}, tables: [[0, 0, 1, 1]] },' => "$0\n    bankday: { charts: {}, tables: [[0, 0, 1, 1]] },",
+        '      case "secwise": return ' => "      case \"bankday\": return $s ? FS_SEC.bkpis(r.fsbday, { money: money, nf: nf0 }) : [];\n$0",
+        '      case "secwise": html = ' => "      case \"bankday\": html = $s ? FS_SEC.bhtml(r.fsbday, { kp: kp, card: card, table: table, nf: nf0 }) : '<p class=\"callout\">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>'; break;\n$0",
+        '    if (tab === "secwise" && window.FS_SEC) ' => "    if (tab === \"bankday\" && $s) FS_SEC.fit();\n$0",
+        '      case "secwise": if (r.fssec) T(' => "      case \"bankday\": if (r.fsbday) T(\"Bank-wise daily collection\", r.fsbday.table); break;\n$0",
+    ];
+    foreach ($pairs as $find => $with) {
+        if (substr_count($html, $find) !== 1) {
+            return $html;
+        }
+    }
+    foreach ($pairs as $find => $with) {
+        $html = str_replace($find, str_replace('$0', $find, $with), $html);
+    }
+    return $html;
+}
+
+// "Suspense" sector shown as "Un-applied Receipts" everywhere in TAJ (hassan, 2026-12-16): renamed as orders and
+// receipt heads are prepared, so pages, filters and exports all use the new name.
+function taj_unapplied_hooks(string $html): string
+{
+    $r = 'if (String(%s.sector || "").trim().toLowerCase() === "suspense") %s.sector = "Un-applied Receipts";';
+    $pairs = [
+        "  function derive(o) {\n" => "$0    " . sprintf($r, 'o', 'o') . "\n",
+        "  function deriveHead(h, statusOf) {\n" => "$0    " . sprintf($r, 'h', 'h') . "\n",
+    ];
+    foreach ($pairs as $find => $with) {
+        if (substr_count($html, $find) !== 1) {
+            return $html;
+        }
+    }
+    foreach ($pairs as $find => $with) {
+        $html = str_replace($find, str_replace('$0', $find, $with), $html);
+    }
+    return $html;
+}
+
 // The dashboard was written for claude.ai sharing; inside the ERP, access comes from Users and access.
 function taj_wording(string $html): string
 {
-    $html = taj_scope_hooks(taj_cash_hooks(taj_sector_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html))))));
+    $html = taj_scope_hooks(taj_cash_hooks(taj_unapplied_hooks(taj_bankday_hooks(taj_sector_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html))))))));
     return strtr($html, [
         'ask the report owner to raise your access in the Share menu.' => 'ask an ERP admin for View and upload access.',
         '>claude.ai account</th>' => '>ERP account</th>',
