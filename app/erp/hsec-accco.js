@@ -20,14 +20,30 @@
     var e = inForm ? safe(function () { return F && F.rec && F.rec.entity; }, "") : "";
     return e || safe(function () { return V.ent; }, "") || "";
   }
+  // A bank ledger account (1210xx / 2208xx, not cash in hand or petty cash) that no Bank accounts & facilities record
+  // uses and that has no posted entry counts as hidden too (hassan, 2026-12-16: "bank accounts were updated, why old
+  // accounts are appearing here"): removing the bank removes its old account from the pick lists.
+  var bk = { k: "", s: null };
+  function deadBanks() {
+    var B = safe(function () { return Store.data.banks; }, null), J = safe(function () { return Store.data.journals; }, null) || [], A = safe(function () { return Store.data.accounts; }, null) || [];
+    if (!Array.isArray(B)) return {};
+    var key = B.length + "|" + J.length + "|" + A.length;
+    if (bk.k === key && bk.s) return bk.s;
+    var linked = {}, used = {}, dead = {};
+    B.forEach(function (b) { if (b.glAcc && b.hiddenPh !== "Yes") linked[b.glAcc] = 1; });
+    J.forEach(function (j) { if (j.status === "Posted") (j.lines || []).forEach(function (l) { if (l.account) used[l.account] = 1; }); });
+    A.forEach(function (a) { if (/^(1210|2208)\d+$/.test(String(a.code)) && !/cash in hand|petty/i.test(a.name || "") && !linked[a.id] && !used[a.id]) dead[a.id] = 1; });
+    bk = { k: key, s: dead };
+    return dead;
+  }
   // drop other companies' and hidden accounts from one select
   function trim(sel) {
     if (!sel.options || sel.options.length < 3) return;
-    var M = accMap(), ent = entFor(sel), all = ent === "All" ? "" : ent, hits = 0, out = [];
+    var M = accMap(), ent = entFor(sel), all = ent === "All" ? "" : ent, hits = 0, out = [], dead = sel.id === "f_glAcc" ? {} : deadBanks();
     [].slice.call(sel.options).forEach(function (o) {
       var a = M[o.value]; if (!a) return; hits++;
       if (o.selected || o.value === sel.value) return;
-      if (a.hidden === "Yes" || (all && a.entity && a.entity !== all)) out.push(o);
+      if (a.hidden === "Yes" || dead[a.id] || (all && a.entity && a.entity !== all)) out.push(o);
     });
     if (hits < 2) return; // not an account list
     out.forEach(function (o) { o.remove(); });
