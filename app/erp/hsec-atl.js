@@ -358,9 +358,14 @@
   }
   document.addEventListener("change", function (e) { vendHint(e.target); }, true);
   document.addEventListener("input", function (e) { if (e.target && /^f_(vendor|supplier|payee)/.test(e.target.id || "")) vendHint(e.target); }, true);
+  var vhDue = false; // once per frame
   new MutationObserver(function () {
-    if (typeof F === "undefined" || !F || F.c === "vendors" || typeof Store === "undefined") return;
-    document.querySelectorAll("select[id^=\"f_\"], input[id^=\"f_vendor\"], input[id^=\"f_supplier\"]").forEach(function (sel) { if (sel.value && !document.getElementById("fsVH_" + sel.id)) vendHint(sel); });
+    if (vhDue || typeof F === "undefined" || !F || F.c === "vendors" || typeof Store === "undefined") return;
+    vhDue = true;
+    requestAnimationFrame(function () {
+      vhDue = false;
+      try { document.querySelectorAll("select[id^=\"f_\"], input[id^=\"f_vendor\"], input[id^=\"f_supplier\"]").forEach(function (sel) { if (sel.value && !document.getElementById("fsVH_" + sel.id)) vendHint(sel); }); } catch (e) { /* never break the form */ }
+    });
   }).observe(document.documentElement, { childList: true, subtree: true });
   document.addEventListener("focusout", function (e) { if (e.target && e.target.id === "f_ntn") formLookup(); }, true);
   new MutationObserver(function () {

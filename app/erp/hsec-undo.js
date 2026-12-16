@@ -122,13 +122,18 @@
   // got reversed the status should also be changed"). Only the label changes: in the books both stay Posted and cancel
   // each other out, so reports and balances are as before.
   function marks() {
+    // one id index per pass: a find() per row over every voucher made a long voucher list take ~0.6 s per redraw
+    var byId = null, jof = function (id) {
+      if (!byId) { byId = {}; Store.data.journals.forEach(function (x) { byId[x.id] = x; }); }
+      return byId[id];
+    };
     document.querySelectorAll("table").forEach(function (tb) {
       var ths = [].slice.call(tb.querySelectorAll("thead th")), col = ths.findIndex(function (th) { return /^\s*status\s*$/i.test(th.textContent); });
       if (col < 0) return;
       tb.querySelectorAll("tbody tr[data-edit=\"journals\"][data-id]").forEach(function (tr) {
         var td = tr.children[col]; if (!td) return;
-        var j = Store.data.journals.find(function (x) { return x.id === tr.getAttribute("data-id"); }); if (!j || !posted(j)) return;
-        var other = j.reversedBy ? Store.data.journals.find(function (x) { return x.id === j.reversedBy; }) : j.reversalOf ? Store.data.journals.find(function (x) { return x.id === j.reversalOf; }) : null;
+        var j = jof(tr.getAttribute("data-id")); if (!j || !posted(j)) return;
+        var other = j.reversedBy ? jof(j.reversedBy) : j.reversalOf ? jof(j.reversalOf) : null;
         var want = j.reversedBy ? "rev" : j.reversalOf ? "of" : "";
         if (!want || td.getAttribute("data-fsrev") === want + (other ? other.ref || "" : "")) return;
         td.setAttribute("data-fsrev", want + (other ? other.ref || "" : ""));
@@ -177,7 +182,10 @@
       e.preventDefault(); e.stopImmediatePropagation(); run(b.getAttribute("data-fsundo"), b);
     }, true);
     // the app's own "Reverse it instead" message now points at the buttons on this screen
-    new MutationObserver(function () {
+    // one pass per frame however many changes the page makes (typing in a voucher fired it on every key)
+    var due = false;
+    new MutationObserver(function () { if (!due) { due = true; requestAnimationFrame(function () { due = false; pass(); }); } }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    function pass() {
       try { buttons(); } catch (x) { console.warn(x); }
       try { marks(); } catch (x) { /* never break the list */ }
       // newer app files have their own empty "Supporting documents (invoice, receipt, approval)" box; ours (hsec-att.js) keeps the files
@@ -190,7 +198,7 @@
       // the app says "view-only access" for any refusal; on a posted voucher the real reason is that it is posted
       if (er && /view-only access/i.test(er.textContent) && target() && F.c === "journals") er.textContent = "A posted voucher cannot be changed, not even by an admin, so the books keep a record of it. Use Reverse and correct (beside Delete) to fix it.";
       if (er && /cannot be deleted\. Reverse it instead\.$/.test(er.textContent) && document.querySelector("[data-fsundo]")) er.textContent = er.textContent.replace(/Reverse it instead\.$/, "Use Reverse and delete, or Reverse and correct, on this screen.");
-    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
     return true;
   }
   function start() { if (!hook()) setTimeout(start, 300); }

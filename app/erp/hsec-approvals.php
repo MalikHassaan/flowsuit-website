@@ -452,6 +452,7 @@ function hsec_access_inject(array $me): string
 // whole page changed, and was downloaded again, whenever any of them changed. Now they are one file the browser keeps
 // for a year under a name that changes with its contents (hassan, 2026-11-26: "optimise the ERP as it is working slow").
 const HSEC_ADDONS = [
+    'hsec-fast.js',
     'hsec-sign.js',
     'hsec-projpl.js',
     'hsec-bgsec.js',

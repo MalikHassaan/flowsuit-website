@@ -44,8 +44,8 @@
     else if (t.id === "pbGo") need(e, document.getElementById("pbBank"), msg);
     else need(e, document.querySelector("select[data-rtb=\"" + t.getAttribute("data-retgo") + "\"]"), msg);
   }, true);
-  var busy = 0;
-  function run() { if (busy) return; busy = 1; try { sweep(); } catch (x) {} busy = 0; }
+  var due = false;
+  function run() { if (due) return; due = true; requestAnimationFrame(function () { due = false; try { sweep(); } catch (x) {} }); }
   if (typeof MutationObserver === "function") new MutationObserver(run).observe(document.documentElement, { childList: true, subtree: true });
   setInterval(run, 800);
 })();

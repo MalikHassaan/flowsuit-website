@@ -77,7 +77,8 @@
     if (cols && !cols.some(function (c) { return c[0] === "fsco"; })) {
       cols.splice(2, 0, ["fsco", "Company", function (r) { return (r.entity ? esc(r.entity) : "<span class=\"muted\">All</span>") + (r.hidden === "Yes" ? " <span class=\"pill\">Hidden</span>" : ""); }]);
     }
-    new MutationObserver(sweep).observe(document.body, { childList: true, subtree: true });
+    var due = false; // once per frame (it ran on every key typed in a form)
+    new MutationObserver(function () { if (due) return; due = true; requestAnimationFrame(function () { due = false; sweep(); }); }).observe(document.body, { childList: true, subtree: true });
     document.addEventListener("focusin", function (e) { if (e.target && e.target.tagName === "SELECT") safe(function () { trim(e.target); }, null); }, true);
     return true;
   }
