@@ -485,7 +485,7 @@ const HSEC_ADDONS = [
     'hsec-salpay.js',
     'hsec-fuel.js',
     'hsec-bankob.js',
-    'hsec-bankshort.js', 'hsec-paybank.js', 'hsec-payone.js',
+    'hsec-bankshort.js', 'hsec-paybank.js', 'hsec-payone.js', 'hsec-empcode.js',
     'hsec-entpick.js',
     'hsec-bankreg.js',
     'hsec-ledgers.js',
