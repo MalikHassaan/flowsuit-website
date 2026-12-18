@@ -388,14 +388,14 @@ function taj_bankday_hooks(string $html): string
     $pairs = [
         '      fssec: window.FS_SEC ? FS_SEC.build(' => "      fsbday: $s ? FS_SEC.bday(model.bank, cut, model.heads, CFG.cashBanks, model.orders) : null,\n$0",
         '    ["pace", "Collection Pace", "Collection control",'
-            => "    [\"bankday\", \"Bank-wise Daily Collection\", \"Overview\", \"Bank-wise daily collection\", \"Each day of the report month down, each bank across, from the Bank Collection export.\", \"TAJ Residencia - Bank-wise daily collection as at\"],\n$0",
+            => "    [\"bankday\", \"Bank-wise Daily Collection\", \"Overview\", \"Bank-wise daily collection\", \"Each day of the report month down, each bank across, from the Bank Collection export.\", \"TAJ Residencia - Bank Collection Summary as at\"],\n$0",
         '"Overview", ["summary", "secwise", "till",' => '"Overview", ["summary", "secwise", "bankday", "till",',
         'var PDF_ORDER = FS_KEEP(["summary", "secwise", ' => 'var PDF_ORDER = FS_KEEP(["summary", "secwise", "bankday", ',
-        '    secwise: { charts: {}, tables: [[0, 0, 1, 1]] },' => "$0\n    bankday: { charts: {}, tables: [[0, 0, 1, 1]] },",
-        '      case "secwise": return ' => "      case \"bankday\": return $s ? FS_SEC.bkpis(r.fsbday, { money: money, nf: nf0 }) : [];\n$0",
+        '    secwise: { charts: {}, tables: [[0, 0, 1, 1]] },' => "$0\n    bankday: { charts: {}, tables: [[0, 0, 1, .6], [0, .64, .47, .36], [.53, .64, .47, .36]] },",
+        '      case "secwise": return ' => "      case \"bankday\": return [];\n$0",
         '      case "secwise": html = ' => "      case \"bankday\": html = $s ? FS_SEC.bhtml(r.fsbday, { kp: kp, card: card, table: table, nf: nf0 }) : '<p class=\"callout\">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>'; break;\n$0",
         '    if (tab === "secwise" && window.FS_SEC) ' => "    if (tab === \"bankday\" && $s) FS_SEC.fit();\n$0",
-        '      case "secwise": if (r.fssec) T(' => "      case \"bankday\": if (r.fsbday) T(\"Bank-wise daily collection\", r.fsbday.table); break;\n$0",
+        '      case "secwise": if (r.fssec) T(' => "      case \"bankday\": if (r.fsbday) { var fb = r.fsbday, fc = fb.cats && !fb.cats.empty ? fb.cats : null; T(\"\", fb.table); T(\"Bank-wise Summary\", fb.share); T(fc ? \"Residential, Commercial and File (\" + fc.label + \", whole month)\" : \"\", fc); p.note = \"Report: By Credit Date, from \" + fb.from + \" to \" + fb.to + \".\" + (fc && fc.mixed.length ? \" Mixed residential / commercial sectors split by sale value (estimate).\" : \"\"); } break;\n$0",
     ];
     foreach ($pairs as $find => $with) {
         if (substr_count($html, $find) !== 1) {
