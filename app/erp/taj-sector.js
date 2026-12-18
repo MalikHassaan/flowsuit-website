@@ -184,7 +184,8 @@
     // so this is the report month's cash by sector. Files = the user's file sectors; a plot sector's cash is split
     // between residential and commercial by the sale value of its residential and commercial orders (an estimate where
     // a sector has both), since receipts are not given per order.
-    var cats = null;
+    // Never vanish silently (hassan, 2026-12-18: "mera pass bank wise me ni a rhe"): say why when there is nothing to split.
+    var cats = { empty: "The Receipt vs Applied export is not uploaded, so the residential / commercial / file split cannot be made. Upload it under Data sources.", label: MN[M] + " " + Y };
     if (heads && heads.length && cash && cash.length) {
       var mk2 = Y * 12 + M, ct = { Residential: 0, Commercial: 0, File: 0, "Un-applied Receipts": 0 }, mixed = {}, w = {};
       (orders || []).forEach(function (o) {
@@ -205,6 +206,7 @@
         }
       });
       var ctot = 0; Object.keys(ct).forEach(function (k) { ct[k] = Math.round(ct[k]); ctot += ct[k]; });
+      cats.empty = "The Receipt vs Applied export has no cash receipts for " + MN[M] + " " + Y + ". Upload a Receipt vs Applied export that includes this month under Data sources.";
       if (ctot) cats = { cols: [{ label: "Category", type: "text" }, { label: "Amount (Rs)", type: "count" }, { label: "Share", type: "pct" }],
         rows: Object.keys(ct).filter(function (k) { return ct[k] || k !== "Un-applied Receipts"; }).map(function (k) { return { cells: [k, ct[k], ct[k] / ctot], kind: "row" }; })
           .concat([{ cells: ["Grand Total", ctot, 1], kind: "total" }]), mixed: Object.keys(mixed).sort(), label: MN[M] + " " + Y };
@@ -224,7 +226,8 @@
     var head = '<div class="fs-bcs-head"><div class="fs-bcs-box"><b>Report:</b> By Credit Date<br><b>From:</b> ' + B.from + '<br><b>To:</b> ' + B.to +
       '</div><div class="fs-bcs-title">Bank Collection Summary</div><div class="fs-bcs-side"></div></div>';
     return '<div class="fs-secw fs-bday">' + h.card("", head + h.table(B.table) + '<div class="fs-bcs-two"><div class="fs-bcs-share"><h4 class="fs-bcs-sub">Bank-wise Summary</h4>' + h.table(B.share) + "</div>" +
-      (B.cats ? '<div class="fs-bcs-share"><h4 class="fs-bcs-sub">Residential, Commercial and File (' + B.cats.label + ")</h4>" + h.table(B.cats) +
+      (B.cats && B.cats.empty ? '<div class="fs-bcs-share"><h4 class="fs-bcs-sub">Residential, Commercial and File (' + B.cats.label + ')</h4><p class="callout">' + B.cats.empty + "</p></div>" : "") +
+      (B.cats && !B.cats.empty ? '<div class="fs-bcs-share"><h4 class="fs-bcs-sub">Residential, Commercial and File (' + B.cats.label + ")</h4>" + h.table(B.cats) +
         '<p class="fs-bcs-note">From the Receipt vs Applied export, cash heads, whole month: that export has sectors but no dates, so this table does not follow the From–To dates. Files = the file sectors of Sector-wise Breakdown.' +
         (B.cats.mixed.length ? " " + B.cats.mixed.join(", ") + (B.cats.mixed.length > 1 ? " have" : " has") + " both residential and commercial orders; their cash is split by the sale value of each, an estimate." : "") + "</p></div>" : "") + "</div>") +
       // a working check for the finance team: on screen only, never on slides (hassan, 2026-12-16); not in the PDF either
