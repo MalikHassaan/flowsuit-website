@@ -386,7 +386,7 @@ function taj_bankday_hooks(string $html): string
 {
     $s = 'window.FS_SEC && FS_SEC.bday';
     $pairs = [
-        '      fssec: window.FS_SEC ? FS_SEC.build(' => "      fsbday: $s ? FS_SEC.bday(model.bank, cut, model.heads, CFG.cashBanks) : null,\n$0",
+        '      fssec: window.FS_SEC ? FS_SEC.build(' => "      fsbday: $s ? FS_SEC.bday(model.bank, cut, model.heads, CFG.cashBanks, model.orders) : null,\n$0",
         '    ["pace", "Collection Pace", "Collection control",'
             => "    [\"bankday\", \"Bank-wise Daily Collection\", \"Overview\", \"Bank-wise daily collection\", \"Each day of the report month down, each bank across, from the Bank Collection export.\", \"TAJ Residencia - Bank-wise daily collection as at\"],\n$0",
         '"Overview", ["summary", "secwise", "till",' => '"Overview", ["summary", "secwise", "bankday", "till",',

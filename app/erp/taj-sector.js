@@ -125,7 +125,8 @@
     ".fs-bcs-box{justify-self:start;border:1px solid currentColor;box-shadow:3px 3px 0 currentColor;padding:6px 14px;font-size:10pt;line-height:1.5}" +
     ".fs-bcs-title{font-size:15pt;font-weight:600;border-bottom:1px solid currentColor;padding:0 18px 2px}" +
     ".fs-bday tr.total td,.fs-bday>.card>.tw td:last-child,.fs-bday>.card>.tw th:last-child{font-weight:700}" +
-    ".fs-bcs-sub{margin:18px 0 6px;font-size:11pt}.fs-bcs-share table{width:auto!important;min-width:50%}";
+    ".fs-bcs-sub{margin:18px 0 6px;font-size:11pt}.fs-bcs-two{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}" +
+    ".fs-bcs-share{flex:1 1 300px;min-width:0}.fs-bcs-share table{width:100%!important}.fs-bcs-note{font-size:8.5pt;opacity:.75;margin:6px 0 0;max-width:460px}";
   document.head.appendChild(css);
 
   // A saved "ticked reports" list (Export PDF > Choose dashboards, Present > Ticked) predates this page, so tick it once.
@@ -141,7 +142,7 @@
   // ---- Bank-wise daily collection (hassan, 2026-12-16: "first sheet k sath bank wise sheet b chahiey, daily date k
   // sath", with the Bank Collection Summary print: dates down, banks across). Report month, from the Bank Collection
   // export: one row per day that has a collection, one column per bank that collected in the month, then the total.
-  function bday(bank, cut, heads, cash) {
+  function bday(bank, cut, heads, cash, orders) {
     if (!bank || !bank.length || !cut) return null;
     var Y = cut.getFullYear(), M = cut.getMonth(), D = cut.getDate();
     var rows = bank.filter(function (b) { return b.date && b.date.getFullYear() === Y && b.date.getMonth() === M && b.date.getDate() <= D && +b.amount; });
@@ -178,8 +179,38 @@
     // Bank-wise Summary under the daily table: each bank's month total and its share of the total.
     var share = { cols: [{ label: "Bank Account", type: "text" }, { label: "Amount (Rs)", type: "count" }, { label: "Share", type: "pct" }],
       rows: banks.map(function (k) { return { cells: [k, tot[k], grand ? tot[k] / grand : ""], kind: "row" }; }).concat([{ cells: ["Grand Total", grand, grand ? 1 : ""], kind: "total" }]) };
+    // Residential / Commercial / File (hassan, 2026-12-18: "beside bank wise summary also add residential commercial and
+    // file ... abi jo already data available hai us pa bna do"). Only Receipt vs Applied has sectors, and only by month,
+    // so this is the report month's cash by sector. Files = the user's file sectors; a plot sector's cash is split
+    // between residential and commercial by the sale value of its residential and commercial orders (an estimate where
+    // a sector has both), since receipts are not given per order.
+    var cats = null;
+    if (heads && heads.length && cash && cash.length) {
+      var mk2 = Y * 12 + M, ct = { Residential: 0, Commercial: 0, File: 0, "Un-applied Receipts": 0 }, mixed = {}, w = {};
+      (orders || []).forEach(function (o) {
+        var k = key(o.sector); if (!k || FKEY[k]) return;
+        var c = /commercial|^com$/i.test(o.property || "") && !/residential/i.test(o.property || "") ? "c" : "r";
+        var v = (o.inN ? +o.sales : +o.invoiced) || 1;
+        (w[k] = w[k] || { r: 0, c: 0 })[c] += v;
+      });
+      heads.forEach(function (h) {
+        if (h.month !== mk2 || cash.indexOf(h.head) < 0) return;
+        var k = key(h.sector), a = +h.amount || 0;
+        if (k === "suspense" || /un-?applied/i.test(h.sector || "")) ct["Un-applied Receipts"] += a;
+        else if (FKEY[k]) ct.File += a;
+        else {
+          var x = w[k], cs = x && x.r + x.c ? x.c / (x.r + x.c) : 0;
+          if (cs > 0 && cs < 1) mixed[h.sector] = 1;
+          ct.Commercial += a * cs; ct.Residential += a * (1 - cs);
+        }
+      });
+      var ctot = 0; Object.keys(ct).forEach(function (k) { ct[k] = Math.round(ct[k]); ctot += ct[k]; });
+      if (ctot) cats = { cols: [{ label: "Category", type: "text" }, { label: "Amount (Rs)", type: "count" }, { label: "Share", type: "pct" }],
+        rows: Object.keys(ct).filter(function (k) { return ct[k] || k !== "Un-applied Receipts"; }).map(function (k) { return { cells: [k, ct[k], ct[k] / ctot], kind: "row" }; })
+          .concat([{ cells: ["Grand Total", ctot, 1], kind: "total" }]), mixed: Object.keys(mixed).sort(), label: MN[M] + " " + Y };
+    }
     var top = banks.slice().sort(function (a, b) { return tot[b] - tot[a]; })[0] || "";
-    return { table: { cols: cols, rows: out }, share: share, from: mon + " 1 " + Y, to: mon + " " + D + " " + Y, recon: recon, total: grand, days: days.length, banks: banks.length, top: top, topAmt: top ? tot[top] : 0, label: MN[M] + " " + Y, upto: D };
+    return { table: { cols: cols, rows: out }, share: share, cats: cats, from: mon + " 1 " + Y, to: mon + " " + D + " " + Y, recon: recon, total: grand, days: days.length, banks: banks.length, top: top, topAmt: top ? tot[top] : 0, label: MN[M] + " " + Y, upto: D };
   }
   function bkpis(B, h) {
     if (!B) return [];
@@ -192,7 +223,10 @@
     if (!B) return '<p class="callout">No bank collections in the report month. Upload the Bank Collection export under Data sources.</p>';
     var head = '<div class="fs-bcs-head"><div class="fs-bcs-box"><b>Report:</b> By Credit Date<br><b>From:</b> ' + B.from + '<br><b>To:</b> ' + B.to +
       '</div><div class="fs-bcs-title">Bank Collection Summary</div><div class="fs-bcs-side"></div></div>';
-    return '<div class="fs-secw fs-bday">' + h.card("", head + h.table(B.table) + '<h4 class="fs-bcs-sub">Bank-wise Summary</h4><div class="fs-bcs-share">' + h.table(B.share) + "</div>") +
+    return '<div class="fs-secw fs-bday">' + h.card("", head + h.table(B.table) + '<div class="fs-bcs-two"><div class="fs-bcs-share"><h4 class="fs-bcs-sub">Bank-wise Summary</h4>' + h.table(B.share) + "</div>" +
+      (B.cats ? '<div class="fs-bcs-share"><h4 class="fs-bcs-sub">Residential, Commercial and File (' + B.cats.label + ")</h4>" + h.table(B.cats) +
+        '<p class="fs-bcs-note">From the Receipt vs Applied export, cash heads, whole month: that export has sectors but no dates, so this table does not follow the From–To dates. Files = the file sectors of Sector-wise Breakdown.' +
+        (B.cats.mixed.length ? " " + B.cats.mixed.join(", ") + (B.cats.mixed.length > 1 ? " have" : " has") + " both residential and commercial orders; their cash is split by the sale value of each, an estimate." : "") + "</p></div>" : "") + "</div>") +
       // a working check for the finance team: on screen only, never on slides (hassan, 2026-12-16); not in the PDF either
       (B.recon ? '<div class="fs-recon">' + h.card("Check against Sector-wise Breakdown", h.table(B.recon),
         "Sector-wise Breakdown counts cash from the Receipt vs Applied export; this page counts the Bank Collection export. " +
