@@ -436,6 +436,13 @@ function taj_exorder_hooks(string $html): string
     if (substr_count($html, $find) !== 1) {
         return $html;
     }
+    // Preview first (FS_PDFPREV in taj-order.js): the save runs only when "Download PDF" is pressed in the preview.
+    $s1 = "    state.downloads.save({ filename: name, data: blob }).then(function () { exMsg(\"PDF saved: \"";
+    $s2 = "\"Could not save the PDF (\" + ((e && e.code) || \"error\") + \").\"); });\n  }";
+    if (substr_count($html, $s1) === 1 && substr_count($html, $s2) === 1) {
+        $html = str_replace($s1, "    exMsg(\"PDF ready: check the preview, then press Download PDF.\");\n    (window.FS_PDFPREV || function (b, n, go) { go(); })(blob, name, function () {\n" . $s1, $html);
+        $html = str_replace($s2, "\"Could not save the PDF (\" + ((e && e.code) || \"error\") + \").\"); });\n    });\n  }", $html);
+    }
     return str_replace($find, "    return (window.FS_EXORD || function (l) { return l; })(all.filter(function (t) { return state.pdfSel.indexOf(t) >= 0; }));\n  }\n  function exportSummary() {", $html);
 }
 

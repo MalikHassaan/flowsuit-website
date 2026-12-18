@@ -58,6 +58,62 @@
   document.head.appendChild(exCss);
   addEventListener("DOMContentLoaded", function () { exDraw(); new MutationObserver(function () { exDraw(); }).observe(document.getElementById("checks") || document.body, { childList: true }); });
 
+  // Preview before saving (hassan, 2026-12-18: "before downloading always show preview first"): the built PDF opens
+  // in a full-screen viewer; "Download PDF" saves it as before, "Close" saves nothing.
+  // Pages are drawn with pdf.js (same CDN as the dashboard's other libraries), so the preview works in every browser
+  // and is not blocked by the page's object-src rule; if pdf.js cannot load, the browser's own viewer is tried.
+  var PJ = "https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/", pjP = null;
+  function pdfjs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    return pjP || (pjP = new Promise(function (ok, no) {
+      var sc = document.createElement("script"); sc.src = PJ + "pdf.min.js";
+      sc.onload = function () { if (!window.pdfjsLib) { pjP = null; no(new Error("pdf.js")); return; } window.pdfjsLib.GlobalWorkerOptions.workerSrc = PJ + "pdf.worker.min.js"; ok(window.pdfjsLib); };
+      sc.onerror = function () { pjP = null; no(new Error("pdf.js")); };
+      document.head.appendChild(sc);
+    }));
+  }
+  window.FS_PDFPREV = function (blob, name, go) {
+    var url = URL.createObjectURL(blob), d = document.createElement("div"), live = true;
+    d.className = "fs-pdfprev"; d.setAttribute("role", "dialog"); d.setAttribute("aria-label", "PDF preview");
+    d.innerHTML = '<div class="fs-pp-bar"><b>Preview: ' + exEsc(name) + '</b><span class="fs-pp-n">Loading preview...</span><span class="fs-pp-sp"></span>' +
+      '<button type="button" class="btn" data-pp="save">Download PDF</button><button type="button" class="btn line" data-pp="close">Close</button></div>' +
+      '<div class="fs-pp-pages"></div>';
+    var pages = d.querySelector(".fs-pp-pages"), note = d.querySelector(".fs-pp-n");
+    function shut() { live = false; d.remove(); document.removeEventListener("keydown", key); setTimeout(function () { URL.revokeObjectURL(url); }, 60000); }
+    function key(e) { if (e.key === "Escape") shut(); }
+    d.addEventListener("click", function (e) {
+      var b = e.target.closest && e.target.closest("[data-pp]"); if (!b) return;
+      shut(); if (b.getAttribute("data-pp") === "save") go();
+    });
+    document.addEventListener("keydown", key);
+    document.body.appendChild(d);
+    var sb = d.querySelector('[data-pp="save"]'); if (sb) sb.focus();
+    pdfjs().then(function (lib) { return blob.arrayBuffer().then(function (buf) { return lib.getDocument({ data: buf }).promise; }); }).then(function (doc) {
+      note.textContent = doc.numPages + (doc.numPages === 1 ? " page" : " pages");
+      var n = 0;
+      (function next() {
+        if (!live || ++n > doc.numPages) return;
+        doc.getPage(n).then(function (pg) {
+          var w = Math.max(200, pages.clientWidth - 24), v0 = pg.getViewport({ scale: 1 }), sc = w / v0.width, dpr = Math.min(2, window.devicePixelRatio || 1);
+          var v = pg.getViewport({ scale: sc * dpr }), c = document.createElement("canvas");
+          c.width = Math.floor(v.width); c.height = Math.floor(v.height); c.style.width = Math.floor(v.width / dpr) + "px";
+          c.setAttribute("aria-label", "Page " + n); pages.appendChild(c);
+          return pg.render({ canvasContext: c.getContext("2d"), viewport: v }).promise;
+        }).then(next, next);
+      })();
+    }).catch(function () {
+      note.textContent = "";
+      pages.innerHTML = '<iframe title="PDF preview" src="' + url + '#view=FitH"></iframe>';
+    });
+  };
+  var ppCss = document.createElement("style");
+  ppCss.textContent = ".fs-pdfprev{position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,.72);display:flex;flex-direction:column;padding:14px;gap:10px}" +
+    ".fs-pp-bar{display:flex;align-items:center;gap:10px;background:var(--panel,#fff);color:var(--ink,#0f172a);border-radius:10px;padding:10px 14px}" +
+    ".fs-pp-bar b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fs-pp-n{opacity:.7;white-space:nowrap}.fs-pp-sp{flex:1}" +
+    ".fs-pp-pages{flex:1;overflow:auto;display:flex;flex-direction:column;align-items:center;gap:12px;padding:0 0 12px}" +
+    ".fs-pp-pages canvas{background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.35);max-width:100%}.fs-pp-pages iframe{flex:1;width:100%;min-height:70vh;border:0;border-radius:10px;background:#fff}";
+  document.head.appendChild(ppCss);
+
   if (!T.edit || !T.reports) return;
   var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); };
 
