@@ -9,6 +9,55 @@
     var pos = function (t) { var i = O.indexOf(t); return i < 0 ? 1e6 : i; };
     return list.map(function (t, i) { return [t, i]; }).sort(function (a, b) { return pos(a[0]) - pos(b[0]) || a[1] - b[1]; }).map(function (x) { return x[0]; });
   };
+  // Page order for this user's own PDF (hassan, 2026-12-18: "page wise export ko b order me krna hai"): under the
+  // ticked dashboards in Export PDF > Choose dashboards, a number box per ticked page. Kept in this browser only
+  // (taj-exorder), so it changes nobody else's PDF; pages without a saved place follow the shared order above.
+  var EK = "taj-exorder";
+  var exGet = function () { try { var v = JSON.parse(localStorage.getItem(EK) || "[]"); return Array.isArray(v) ? v : []; } catch (e) { return []; } };
+  window.FS_EXORD = function (list) {
+    var o = exGet(); if (!o.length) return list;
+    var pos = function (t) { var i = o.indexOf(t); return i < 0 ? 1e6 : i; };
+    return list.map(function (t, i) { return [t, i]; }).sort(function (a, b) { return pos(a[0]) - pos(b[0]) || a[1] - b[1]; }).map(function (x) { return x[0]; });
+  };
+  var exEsc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); };
+  function exList() {
+    var ck = document.getElementById("checks"); if (!ck) return [];
+    var name = {}, ids = [].filter.call(ck.querySelectorAll("input[type=checkbox]"), function (i) { return i.checked; })
+      .map(function (i) { name[i.value] = (i.parentNode.textContent || i.value).trim(); return i.value; });
+    return window.FS_EXORD(window.FS_ORDER(ids)).map(function (t) { return [t, name[t]]; });
+  }
+  function exDraw() {
+    var ck = document.getElementById("checks"); if (!ck) return;
+    var box = document.getElementById("fsExOrd");
+    if (!box) { box = document.createElement("div"); box.id = "fsExOrd"; ck.parentNode.insertBefore(box, ck.nextSibling); }
+    var l = exList(), html = l.length < 2 ? "" : '<b>Page order in this PDF</b> <span class="note">Type a number to move a page. Only your PDF changes.</span><ol>' +
+      l.map(function (x, i) { return '<li><input type="number" min="1" max="' + l.length + '" value="' + (i + 1) + '" data-x="' + exEsc(x[0]) + '" aria-label="Page of ' + exEsc(x[1]) + '"><span>' + exEsc(x[1]) + "</span></li>"; }).join("") +
+      '</ol>' + (exGet().length ? '<button type="button" class="btn line small" data-xreset>Use the shared order</button>' : "");
+    if (box.getAttribute("data-h") !== html) { box.innerHTML = html; box.setAttribute("data-h", html); }
+  }
+  function exRefresh() { exDraw(); var m = document.getElementById("exMode"); if (m) m.dispatchEvent(new Event("change")); }
+  document.addEventListener("change", function (e) {
+    var t = e.target;
+    if (t.matches && t.matches("#fsExOrd input[data-x]")) {
+      var ids = exList().map(function (x) { return x[0]; }), i = ids.indexOf(t.dataset.x);
+      var to = Math.max(1, Math.min(ids.length, Math.round(+t.value) || 1)) - 1;
+      if (i >= 0 && to !== i) { ids.splice(i, 1); ids.splice(to, 0, t.dataset.x); }
+      var rest = exGet().filter(function (x) { return ids.indexOf(x) < 0; });
+      try { localStorage.setItem(EK, JSON.stringify(ids.concat(rest))); } catch (x) { /* storage blocked */ }
+      exRefresh();
+    } else if (t.closest && t.closest("#checks")) exDraw();
+  });
+  document.addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target.matches && e.target.matches("#fsExOrd input[data-x]")) { e.preventDefault(); e.target.dispatchEvent(new Event("change", { bubbles: true })); } });
+  document.addEventListener("click", function (e) {
+    if (e.target.closest && e.target.closest("[data-xreset]")) { try { localStorage.removeItem(EK); } catch (x) { /* storage blocked */ } exRefresh(); }
+    else if (e.target.closest && e.target.closest("#selAll,#selNone,#exp")) setTimeout(exDraw, 0);
+  });
+  var exCss = document.createElement("style");
+  exCss.textContent = "#fsExOrd{margin:10px 0 4px}#fsExOrd ol{list-style:none;margin:6px 0;padding:0;display:flex;flex-wrap:wrap;gap:6px 18px}" +
+    "#fsExOrd li{display:flex;align-items:center;gap:8px}#fsExOrd input{width:52px;padding:3px 6px;font:inherit;border:1px solid var(--line,#cbd5e1);border-radius:6px;background:var(--panel,#fff);color:var(--ink,#0f172a)}";
+  document.head.appendChild(exCss);
+  addEventListener("DOMContentLoaded", function () { exDraw(); new MutationObserver(function () { exDraw(); }).observe(document.getElementById("checks") || document.body, { childList: true }); });
+
   if (!T.edit || !T.reports) return;
   var esc = function (s) { return String(s).replace(/[&<>"]/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); };
 
