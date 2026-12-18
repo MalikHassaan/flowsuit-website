@@ -428,9 +428,21 @@ function taj_unapplied_hooks(string $html): string
     return $html;
 }
 
+// Each user's own page order for "Choose dashboards" (FS_EXORD in taj-order.js; hassan, 2026-12-18). Unchanged when
+// the anchor is not found exactly once.
+function taj_exorder_hooks(string $html): string
+{
+    $find = "    return all.filter(function (t) { return state.pdfSel.indexOf(t) >= 0; });\n  }\n  function exportSummary() {";
+    if (substr_count($html, $find) !== 1) {
+        return $html;
+    }
+    return str_replace($find, "    return (window.FS_EXORD || function (l) { return l; })(all.filter(function (t) { return state.pdfSel.indexOf(t) >= 0; }));\n  }\n  function exportSummary() {", $html);
+}
+
 // The dashboard was written for claude.ai sharing; inside the ERP, access comes from Users and access.
 function taj_wording(string $html): string
 {
+    $html = taj_exorder_hooks($html);
     $html = taj_scope_hooks(taj_cash_hooks(taj_unapplied_hooks(taj_bankday_hooks(taj_sector_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html))))))));
     return strtr($html, [
         'ask the report owner to raise your access in the Share menu.' => 'ask an ERP admin for View and upload access.',
