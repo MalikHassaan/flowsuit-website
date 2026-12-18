@@ -10,7 +10,7 @@ const TAJ_MAX_ASSET = 15 * 1024 * 1024;  // bytes per uploaded export, as sent
 const TAJ_MAX_JSON = 80 * 1024 * 1024;   // bytes per export once unzipped
 // Reports an admin can take out of the dashboard menu. Hidden for everyone; no data is deleted.
 const TAJ_REPORTS = [
-    'Receivables' => ['summary' => 'Summary', 'till' => 'Receivables Till', 'history' => 'Balance History', 'dormant' => 'Dormant / Active',
+    'Receivables' => ['summary' => 'Summary', 'secwise' => 'Sector-wise Breakdown', 'bankday' => 'Bank-wise Daily Collection', 'till' => 'Receivables Till', 'history' => 'Balance History', 'dormant' => 'Dormant / Active',
         'overdue' => 'Overdue Instalments', 'plan' => 'Plan Completion', 'status' => 'By Sector Status', 'property' => 'By Property', 'file' => 'File Status'],
     'Collections' => ['collection' => 'Collections', 'trend' => 'Year Trend', 'heads' => 'Account Heads', 'pace' => 'Collection Pace', 'targets' => 'Collection Targets', 'exceptions' => 'Exceptions'],
     'Recovery' => ['desk' => 'Recovery Desk', 'lookup' => 'Customer Statement'],
