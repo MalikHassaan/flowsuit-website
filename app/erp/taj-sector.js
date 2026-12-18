@@ -120,7 +120,12 @@
   var css = document.createElement("style");
   css.textContent = ".fs-secw table{font-size:12pt;width:100%}.fs-secw td,.fs-secw th{padding:6px 8px}.fs-secw .tw{overflow:hidden!important;max-height:none}" +
     ".fs-secw td.t{min-width:0}body.present .fs-secw td,body.present .fs-secw th{padding:2px 6px;line-height:1.15}" +
-    "body.present .fs-recon{display:none!important}@media print{.fs-recon{display:none!important}}";
+    "body.present .fs-recon{display:none!important}@media print{.fs-recon{display:none!important}}" +
+    ".fs-bcs-head{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:16px;margin:4px 0 14px}" +
+    ".fs-bcs-box{justify-self:start;border:1px solid currentColor;box-shadow:3px 3px 0 currentColor;padding:6px 14px;font-size:10pt;line-height:1.5}" +
+    ".fs-bcs-title{font-size:15pt;font-weight:600;border-bottom:1px solid currentColor;padding:0 18px 2px}" +
+    ".fs-bday tr.total td,.fs-bday>.card>.tw td:last-child,.fs-bday>.card>.tw th:last-child{font-weight:700}" +
+    ".fs-bcs-sub{margin:18px 0 6px;font-size:11pt}.fs-bcs-share table{width:auto!important;min-width:50%}";
   document.head.appendChild(css);
 
   // A saved "ticked reports" list (Export PDF > Choose dashboards, Present > Ticked) predates this page, so tick it once.
@@ -146,13 +151,16 @@
       tot[k] = (tot[k] || 0) + a;
       (byDay[d] = byDay[d] || {})[k] = (byDay[d][k] || 0) + a;
     });
-    var banks = Object.keys(tot).filter(function (k) { return tot[k]; }).sort(function (a, b) { return tot[b] - tot[a]; });
+    // Bank order and date style as in the TAJ system's own Bank Collection Summary print (hassan, 2026-12-18:
+    // "date wali sheet k shakal esi bna dy"): banks A to Z, dates "Dec 01, 2026".
+    var banks = Object.keys(tot).filter(function (k) { return tot[k]; }).sort(function (a, b) { return a < b ? -1 : a > b ? 1 : 0; });
+    var mon = MN[M].slice(0, 3);
     var cols = [{ label: "Date", type: "text" }].concat(banks.map(function (k) { return { label: k, type: "count" }; }), [{ label: "Total", type: "count" }]);
     var days = Object.keys(byDay).map(Number).sort(function (a, b) { return a - b; }), grand = 0;
     var out = days.map(function (d) {
       var x = byDay[d], t = 0, c = banks.map(function (k) { t += x[k] || 0; return x[k] || ""; });
       grand += t;
-      return { cells: [("0" + d).slice(-2) + " " + MN[M].slice(0, 3) + " " + Y].concat(c, [t]), kind: "row" };
+      return { cells: [mon + " " + ("0" + d).slice(-2) + ", " + Y].concat(c, [t]), kind: "row" };
     });
     out.push({ cells: ["Total"].concat(banks.map(function (k) { return tot[k]; }), [grand]), kind: "total" });
     // Check against Receipt vs Applied (hassan, 2026-12-16: the two pages differed by 40,000): its cash heads are the
@@ -167,8 +175,11 @@
       recon = { cols: [{ label: "Bank", type: "text" }, { label: "Bank Collection (to " + D + " " + MN[M].slice(0, 3) + ")", type: "count" },
         { label: "Receipt vs Applied, cash (whole month)", type: "count" }, { label: "Difference", type: "count" }], rows: rr, diff: tb - tr };
     }
-    var top = banks[0] || "";
-    return { table: { cols: cols, rows: out }, recon: recon, total: grand, days: days.length, banks: banks.length, top: top, topAmt: top ? tot[top] : 0, label: MN[M] + " " + Y, upto: D };
+    // Bank-wise Summary under the daily table: each bank's month total and its share of the total.
+    var share = { cols: [{ label: "Bank Account", type: "text" }, { label: "Amount (Rs)", type: "count" }, { label: "Share", type: "pct" }],
+      rows: banks.map(function (k) { return { cells: [k, tot[k], grand ? tot[k] / grand : ""], kind: "row" }; }).concat([{ cells: ["Grand Total", grand, grand ? 1 : ""], kind: "total" }]) };
+    var top = banks.slice().sort(function (a, b) { return tot[b] - tot[a]; })[0] || "";
+    return { table: { cols: cols, rows: out }, share: share, from: mon + " 1 " + Y, to: mon + " " + D + " " + Y, recon: recon, total: grand, days: days.length, banks: banks.length, top: top, topAmt: top ? tot[top] : 0, label: MN[M] + " " + Y, upto: D };
   }
   function bkpis(B, h) {
     if (!B) return [];
@@ -179,8 +190,9 @@
   }
   function bhtml(B, h) {
     if (!B) return '<p class="callout">No bank collections in the report month. Upload the Bank Collection export under Data sources.</p>';
-    return h.kp + '<div class="fs-secw fs-bday">' + h.card("Bank-wise daily collection, " + B.label, h.table(B.table),
-      "From the Bank Collection export: each day of the report month with a collection, each bank that collected this month, in full rupees.") +
+    var head = '<div class="fs-bcs-head"><div class="fs-bcs-box"><b>Report:</b> By Credit Date<br><b>From:</b> ' + B.from + '<br><b>To:</b> ' + B.to +
+      '</div><div class="fs-bcs-title">Bank Collection Summary</div><div class="fs-bcs-side"></div></div>';
+    return '<div class="fs-secw fs-bday">' + h.card("", head + h.table(B.table) + '<h4 class="fs-bcs-sub">Bank-wise Summary</h4><div class="fs-bcs-share">' + h.table(B.share) + "</div>") +
       // a working check for the finance team: on screen only, never on slides (hassan, 2026-12-16); not in the PDF either
       (B.recon ? '<div class="fs-recon">' + h.card("Check against Sector-wise Breakdown", h.table(B.recon),
         "Sector-wise Breakdown counts cash from the Receipt vs Applied export; this page counts the Bank Collection export. " +
