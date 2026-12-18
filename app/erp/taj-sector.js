@@ -226,8 +226,8 @@
     var head = '<div class="fs-bcs-head"><div class="fs-bcs-box"><b>Report:</b> By Credit Date<br><b>From:</b> ' + B.from + '<br><b>To:</b> ' + B.to +
       '</div><div class="fs-bcs-title">Bank Collection Summary</div><div class="fs-bcs-side"></div></div>';
     return '<div class="fs-secw fs-bday">' + h.card("", head + h.table(B.table) + '<div class="fs-bcs-two"><div class="fs-bcs-share"><h4 class="fs-bcs-sub">Bank-wise Summary</h4>' + h.table(B.share) + "</div>" +
-      (B.cats && B.cats.empty ? '<div class="fs-bcs-share"><h4 class="fs-bcs-sub">Residential, Commercial and File (' + B.cats.label + ')</h4><p class="callout">' + B.cats.empty + "</p></div>" : "") +
-      (B.cats && !B.cats.empty ? '<div class="fs-bcs-share"><h4 class="fs-bcs-sub">Residential, Commercial and File (' + B.cats.label + ")</h4>" + h.table(B.cats) +
+      (B.cats && B.cats.empty ? '<div class="fs-bcs-share"><h4 class="fs-bcs-sub">Category Wise Collection</h4><p class="callout">' + B.cats.empty + "</p></div>" : "") +
+      (B.cats && !B.cats.empty ? '<div class="fs-bcs-share"><h4 class="fs-bcs-sub">Category Wise Collection</h4>' + h.table(B.cats) +
         '<p class="fs-bcs-note">From the Receipt vs Applied export, cash heads, whole month: that export has sectors but no dates, so this table does not follow the From–To dates. Files = the file sectors of Sector-wise Breakdown.' +
         (B.cats.mixed.length ? " " + B.cats.mixed.join(", ") + (B.cats.mixed.length > 1 ? " have" : " has") + " both residential and commercial orders; their cash is split by the sale value of each, an estimate." : "") + "</p></div>" : "") + "</div>") +
       // a working check for the finance team: on screen only, never on slides (hassan, 2026-12-16); not in the PDF either

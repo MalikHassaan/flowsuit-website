@@ -395,7 +395,7 @@ function taj_bankday_hooks(string $html): string
         '      case "secwise": return ' => "      case \"bankday\": return [];\n$0",
         '      case "secwise": html = ' => "      case \"bankday\": html = $s ? FS_SEC.bhtml(r.fsbday, { kp: kp, card: card, table: table, nf: nf0 }) : '<p class=\"callout\">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>'; break;\n$0",
         '    if (tab === "secwise" && window.FS_SEC) ' => "    if (tab === \"bankday\" && $s) FS_SEC.fit();\n$0",
-        '      case "secwise": if (r.fssec) T(' => "      case \"bankday\": if (r.fsbday) { var fb = r.fsbday, fc = fb.cats && !fb.cats.empty ? fb.cats : null; T(\"\", fb.table); T(\"Bank-wise Summary\", fb.share); T(fc ? \"Residential, Commercial and File (\" + fc.label + \", whole month)\" : \"\", fc); p.note = \"Report: By Credit Date, from \" + fb.from + \" to \" + fb.to + \".\" + (fc && fc.mixed.length ? \" Mixed residential / commercial sectors split by sale value (estimate).\" : \"\"); } break;\n$0",
+        '      case "secwise": if (r.fssec) T(' => "      case \"bankday\": if (r.fsbday) { var fb = r.fsbday, fc = fb.cats && !fb.cats.empty ? fb.cats : null; T(\"\", fb.table); T(\"Bank-wise Summary\", fb.share); T(fc ? \"Category Wise Collection\" : \"\", fc); } break;\n$0",
     ];
     foreach ($pairs as $find => $with) {
         if (substr_count($html, $find) !== 1) {
