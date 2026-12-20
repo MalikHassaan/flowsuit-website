@@ -236,34 +236,35 @@ const statusPill = s => !s ? '' : `<span class="pill ${cleared(s)?'ok':/bounce|c
 function viewParty(pid){
   const p = party(pid), c = calc(pid), deals = byParty(pid);
   let rows = '';
+  const dcol = new Map(deals.map((d,i)=>[d.id, DEAL_COLORS[i % DEAL_COLORS.length].slice(2)]));
+  const bg = d => `style="background:light-dark(#${dcol.get(d.id)}, color-mix(in srgb, #${dcol.get(d.id)} 14%, transparent))"`;
   for (const d of deals){
-    const pc = ofDeal('parcels',d.id), py = ofDeal('payments',d.id), n = Math.max(pc.length, py.length);
-    rows += `<tr class="dh"><td colspan="18"><span style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">${esc(d.deal_no)} · ${esc(d.name)} <span class="pill">${esc(d.status||'Under Bayana')}</span><span style="flex:1"></span>
-      <button class="btn s" type="button" data-act="edit" data-t="deals" data-id="${d.id}">Edit deal</button><button class="btn s" type="button" data-act="new-parcel" data-deal="${d.id}">+ Land line</button><button class="btn s" type="button" data-act="new-pay" data-deal="${d.id}">+ Payment</button><button class="btn s" type="button" data-act="new-adj" data-deal="${d.id}">+ Adjustment</button><button class="btn s" type="button" data-act="new-tr" data-deal="${d.id}">+ Transfer</button></span></td></tr>`;
-    if (!n) rows += `<tr><td colspan="18" class="mute">No land lines or payments yet.</td></tr>`;
+    const pc = ofDeal('parcels',d.id), py = ofDeal('payments',d.id), n = Math.max(pc.length, py.length, 1), B = bg(d);
+    const dm = `data-act="deal-menu" data-deal="${d.id}" title="Deal options: edit, add land line, payment, adjustment, transfer"`;
     for (let i=0;i<n;i++){
       const a = pc[i], b = py[i];
       const pa = a ? `data-act="edit" data-t="parcels" data-id="${a.id}"` : '';
       const pb = b ? `data-act="edit" data-t="payments" data-id="${b.id}"` : '';
       const ar = a ? area(a) : 0;
-      rows += `<tr>${a ? `<td class="ed" ${pa}>${esc(a.moza)}</td><td class="ed kh" ${pa}>${esc(a.khasra)}</td><td class="n ed" ${pa}>${a.kanal??''}</td><td class="n ed" ${pa}>${a.marla??''}</td><td class="n ed" ${pa}>${a.sarsai??''}</td><td class="n ed" ${pa}><b>${fmk(ar)}</b></td><td class="n ed red" ${pa}>${fmk(a.transferred)}</td><td class="n ed" ${pa}><b>${fmk(ar-(+a.transferred||0))}</b></td><td class="n ed" ${pa}>${fm(a.rate)}</td><td class="n ed" ${pa}><b>${fm(ar*(+a.rate||0))}</b></td>` : '<td colspan="10"></td>'}
-      ${b ? `<td class="n ed gap ${b.amount<0?'neg':''}" ${pb}>${fm(b.amount)}${b.kind==='Adjustment'?' <span class="pill wait">adj</span>':''}</td><td class="ed pt" ${pb}>${esc(b.particulars)}</td><td class="ed" ${pb}>${esc(b.cheque_no)}</td><td class="ed" ${pb}>${esc(b.cheque_date)}</td><td class="ed" ${pb}>${esc(b.clearing_date)}</td><td class="ed" ${pb}>${statusPill(b.status)}</td>` : '<td class="gap" colspan="6"></td>'}</tr>`;
+      rows += `<tr${i===0?' class="dfirst"':''}><td class="ed nm" ${i===0?B:''} ${dm}>${i===0?`<b>${esc(d.deal_no)}</b>`:''}</td><td class="ed pt" ${i===0?B:''} ${dm}>${i===0?esc(d.name)+(d.status&&d.status!=='Under Bayana'?` <span class="pill">${esc(d.status)}</span>`:''):''}</td>
+      ${a ? `<td class="ed" ${B} ${pa}>${esc(a.moza)}</td><td class="ed kh" ${B} ${pa}>${esc(a.khasra)}</td><td class="n ed" ${B} ${pa}>${a.kanal??''}</td><td class="n ed" ${B} ${pa}>${a.marla??''}</td><td class="n ed" ${B} ${pa}>${a.sarsai??''}</td><td class="n ed" ${B} ${pa}><b>${fmk(ar)}</b></td><td class="n ed red" ${B} ${pa}>${fmk(a.transferred)}</td><td class="n ed" ${B} ${pa}><b>${fmk(ar-(+a.transferred||0))}</b></td><td class="n ed" ${B} ${pa}>${fm(a.rate)}</td><td class="n ed" ${B} ${pa}><b>${fm(ar*(+a.rate||0))}</b></td>` : `<td colspan="10" ${i===0?B:''}>${i===0?'<span class="mute">no land line – click the deal # to add one</span>':''}</td>`}
+      ${b ? `<td class="n ed gap ${b.amount<0?'neg':''}" ${B} ${pb}>${fm(b.amount)}${b.kind==='Adjustment'?' <span class="pill wait">adj</span>':''}</td><td class="ed pt" ${pb}>${esc(b.particulars)}</td><td class="ed" ${pb}>${esc(b.cheque_no)}</td><td class="ed" ${pb}>${esc(b.cheque_date)}</td><td class="ed" ${pb}>${esc(b.clearing_date)}</td><td class="ed" ${pb}>${statusPill(b.status)}</td>` : `<td class="gap"></td><td colspan="5"></td>`}</tr>`;
     }
   }
   let tr = '';
   for (const d of deals) for (const t of ofDeal('transfers',d.id)) {
     const at = `data-act="edit" data-t="transfers" data-id="${t.id}"`;
-    tr += `<tr class="click" ${at} tabindex="0"><td>${esc(d.deal_no)}</td><td>${esc(d.name)}</td><td>${esc(t.moza)}</td><td class="kh">${esc(t.khasra)}</td><td class="n">${t.kanal??''}</td><td class="n">${t.marla??''}</td><td class="n">${t.sarsai??''}</td><td class="n"><b>${fmk(area(t))}</b></td><td class="n">${fm(t.rate)}</td><td>${esc(t.seller)}</td><td class="n">${fm(t.land_value)}</td><td>${esc(t.registry_no)}</td><td>${esc(t.intiqal_no)}</td><td>${esc(t.reg_date)}</td><td>${esc(t.reg_deal_no)}</td></tr>`;
+    tr += `<tr class="click" ${at} tabindex="0"><td ${bg(d)}>${esc(d.deal_no)}</td><td class="pt" ${bg(d)}>${esc(d.name)}</td><td>${esc(t.moza)}</td><td class="kh">${esc(t.khasra)}</td><td class="n">${t.kanal??''}</td><td class="n">${t.marla??''}</td><td class="n">${t.sarsai??''}</td><td class="n"><b>${fmk(area(t))}</b></td><td class="n">${fm(t.rate)}</td><td>${esc(t.seller)}</td><td class="n">${fm(t.land_value)}</td><td>${esc(t.registry_no)}</td><td>${esc(t.intiqal_no)}</td><td>${esc(t.reg_date)}</td><td>${esc(t.reg_deal_no)}</td></tr>`;
   }
   const mismatch = Math.abs(c.parcelTr - c.landTr) > 0.011;
   return `<div class="top"><h1>${esc(p.name)}<small>${p.phone?esc(p.phone)+' · ':''}${deals.length} deals${p.notes?' · '+esc(p.notes):''}</small></h1>
    <button class="btn" type="button" data-act="edit" data-t="parties" data-id="${p.id}">Edit dealer</button><button class="btn p" type="button" data-act="new-deal" data-party="${p.id}">+ New deal</button></div>
-  ${kpis(c)}
-  <section class="card"><header><h2>1. Agreement and payments</h2><span class="mute" style="font-size:13px">Click any line to edit it</span></header>
-  <div class="scroll"><table><thead><tr><th colspan="10">Agreement</th><th colspan="6" class="gap" style="border-left:2px solid var(--line)">Payments made</th></tr>
-  <tr><th>Moza</th><th>Khasra #</th><th class="n">Kanal</th><th class="n">Marla</th><th class="n">Sarsai</th><th class="n">Area (K)</th><th class="n">Transferred (K)</th><th class="n">Balance (K)</th><th class="n">Rate / kanal</th><th class="n">Deal value</th><th class="n gap">Payment</th><th>Particulars</th><th>Cheque #</th><th>Cheque date</th><th>Clearing date</th><th>Status</th></tr></thead>
-  <tbody>${rows || '<tr><td colspan="16" class="empty">No deals yet. Use “+ New deal” to start.</td></tr>'}
-  <tr class="tot"><td colspan="5">${deals.length>1?'TOTAL – ALL DEALS':'TOTAL'}</td><td class="n">${fmk(c.land)}</td><td class="n">${fmk(c.parcelTr)}</td><td class="n">${fmk(c.land-c.parcelTr)}</td><td></td><td class="n">${fm(c.dealValue)}</td><td class="n gap">${fm(c.paidAll)}</td><td colspan="5">Cleared ${fm(c.adv+c.adj)}${c.pending?` · Not cleared ${fm(c.pending)}`:''}</td></tr></tbody></table></div>
+  <div class="kpis sm">${kpis(c).replace(/^<div class="kpis">/,'')}
+  <section class="card"><header><h2>1. Agreement and payments</h2><span class="mute" style="font-size:10pt">Click a line to edit it · click a deal # for deal options (edit deal, add land line, payment, adjustment, transfer)</span></header>
+  <div class="scroll"><table class="dsheet"><thead><tr><th colspan="12">Agreement</th><th colspan="6" class="gap" style="border-left:2px solid var(--line)">Payments made</th></tr>
+  <tr><th>Deal #</th><th>Deal name</th><th>Moza</th><th>Khasra #</th><th class="n">Kanal</th><th class="n">Marla</th><th class="n">Sarsai</th><th class="n">Area (K)</th><th class="n">Transferred (K)</th><th class="n">Balance (K)</th><th class="n">Rate / kanal</th><th class="n">Deal value</th><th class="n gap">Payment</th><th>Particulars</th><th>Cheque #</th><th>Cheque date</th><th>Clearing date</th><th>Status</th></tr></thead>
+  <tbody>${rows || '<tr><td colspan="18" class="empty">No deals yet. Use “+ New deal” to start.</td></tr>'}
+  <tr class="tot"><td colspan="7">${deals.length>1?'TOTAL – ALL DEALS':'TOTAL'}</td><td class="n">${fmk(c.land)}</td><td class="n">${fmk(c.parcelTr)}</td><td class="n">${fmk(c.land-c.parcelTr)}</td><td></td><td class="n">${fm(c.dealValue)}</td><td class="n gap">${fm(c.paidAll)}</td><td colspan="5">Cleared ${fm(c.adv+c.adj)}${c.pending?` · Not cleared ${fm(c.pending)}`:''}</td></tr></tbody></table></div>
   ${mismatch?`<div class="warn">Transferred kanal on the land lines (${fmk(c.parcelTr)}) differs from the land transferred section (${fmk(c.landTr)}). Edit the land lines if a transfer was changed.</div>`:''}</section>
   <section class="card"><header><h2>2. Land transferred</h2>${deals.length?`<button class="btn s p" type="button" data-act="new-tr" data-party="${p.id}">+ Transfer</button>`:''}</header>
   <div class="scroll"><table><thead><tr><th>Deal #</th><th>Deal name</th><th>Moza</th><th>Khasra #</th><th class="n">Kanal</th><th class="n">Marla</th><th class="n">Sarsai</th><th class="n">Area (K)</th><th class="n">Rate / kanal</th><th>Seller</th><th class="n">Land value</th><th>Registry #</th><th>Intiqal #</th><th>Reg. date</th><th>Reg. deal no</th></tr></thead>
@@ -339,11 +340,13 @@ function openForm(t, row, opt={}){
   const pl = () => { const o={}; for (const f of NL){ const v=form.elements['pl_'+f[0]].value.trim(); o[f[0]] = f[2]==='number' ? (v===''?null:+v) : v; } return o; };
   let lvTouched = t==='transfers' && !isNew && row.land_value!=null && Math.round(area(row)*(+row.rate||0))!==Math.round(+row.land_value);
   const upd = (e) => {
+    if (t==='payments' && e && e.target && e.target.name==='clearing_date' && e.target.value){ const st=form.elements.status; if (!/^Cleared$/i.test(st.value.trim())) st.value='Cleared'; }
     if (t==='transfers'){ const r=read(); if (e && e.target && e.target.name==='land_value') lvTouched = e.target.value.trim()!=='';
       if (!lvTouched){ const v=Math.round(area(r)*(+r.rate||0)); form.elements.land_value.value = v||''; } }
     if (newDeal){ const r=pl(), a=area(r); $('#calc').textContent = a ? `Area ${fmk(a)} kanal × rate ${fm(+r.rate||0)} = deal value ${fm(a*(+r.rate||0))}` : 'Enter kanal and rate to see the deal value'; }
     if (F.calc) $('#calc').textContent = F.calc(read()); };
   const dp = form.elements._party;
+  if (dp && row.deal_id) form.elements.deal_id.value = row.deal_id;
   if (dp){ dp.onchange = () => { const dl = form.elements.deal_id; dl.innerHTML = `<option value="">Choose deal…</option>${dealOpts(+dp.value)}`; const ds = D.deals.filter(d=>d.party_id===+dp.value); if (ds.length===1){ dl.value = ds[0].id; dl.onchange && dl.onchange(); } };
     form.elements.deal_id.onchange = () => { if (t!=='transfers') return; const d=+form.elements.deal_id.value, p0 = d && ofDeal('parcels', d).find(p=>area(p)>0);
       if (p0){ form.elements.moza.value = p0.moza||''; form.elements.rate.value = p0.rate||''; } upd(); }; }
@@ -390,6 +393,10 @@ function act(el){
   if ($('#dlg').open && a!=='edit') $('#dlg').close();
   if (/^new/.test(a) && !canEdit()){ toast('Your user role is view only. Ask the admin to change it.'); return; }
   if (a==='my-password') return myPassword();
+  if (a==='deal-menu'){ const d = deal(did); if (!d) return;
+    $('#dform').innerHTML = `<header><span>${esc(d.deal_no+' · '+d.name)}</span><button class="x" value="cancel" type="submit" aria-label="Close">×</button></header>
+    <div class="fs">${ofDeal('parcels',d.id).map(pl=>`<button class="btn" type="button" data-act="edit" data-t="parcels" data-id="${pl.id}">Edit land line: ${esc((pl.moza||'')+' '+kms(+pl.kanal||0,+pl.marla||0,+pl.sarsai||0))}</button>`).join('')}${[['edit','Edit deal',`data-t="deals" data-id="${d.id}"`],['new-parcel','+ Add another land line'],['new-pay','+ Payment'],['new-adj','+ Adjustment'],['new-tr','+ Transfer']].filter(x=>canEdit()||x[0]==='edit').map(([k,l,x])=>`<button class="btn" type="button" data-act="${k}" data-deal="${d.id}" data-party="${d.party_id}" ${x||''}>${l}</button>`).join('')}</div>`;
+    $('#dlg').showModal(); return; }
   if (a==='user-edit') return userForm(+el.dataset.id || null);
   if (a==='edit'){ const t = el.dataset.t, r = D[t].find(x=>x.id===+el.dataset.id); if (r) openForm(t, Object.assign({}, r)); }
   else if (a==='new-party') openForm('parties', {});
