@@ -56,3 +56,30 @@ jobs:
           local-dir: ./public/
           server-dir: public_html/
 
+
+  # bltpak.com (BLT Brilliant Elevator Pakistan). Skipped until the repo variable BLT_SERVER_DIR is set to the
+  # domain's folder on the server, relative to the FTP account's root (for example "bltpak.com/").
+  # Uses BLT_FTP_* secrets if bltpak.com is on a separate hosting account, otherwise the main FTP secrets.
+  deploy-blt:
+    runs-on: ubuntu-latest
+    env:
+      BLT_DIR: ${{ vars.BLT_SERVER_DIR }}
+    steps:
+      - name: Skip until BLT_SERVER_DIR is set
+        if: env.BLT_DIR == ''
+        run: echo "BLT_SERVER_DIR is not set yet, bltpak.com not deployed."
+
+      - uses: actions/checkout@v4
+        if: env.BLT_DIR != ''
+
+      - name: Upload bltpak.com
+        if: env.BLT_DIR != ''
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.BLT_FTP_SERVER || secrets.FTP_SERVER }}
+          username: ${{ secrets.BLT_FTP_USERNAME || secrets.FTP_USERNAME }}
+          password: ${{ secrets.BLT_FTP_PASSWORD || secrets.FTP_PASSWORD }}
+          protocol: ftps
+          local-dir: ./blt/public/
+          server-dir: ${{ vars.BLT_SERVER_DIR }}
+          state-name: .ftp-deploy-sync-state-blt.json
