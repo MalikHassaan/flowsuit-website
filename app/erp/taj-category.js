@@ -15,7 +15,8 @@
   var FKEY = {}; FILES.forEach(function (s) { FKEY[key(s)] = 1; });
   var ORDER = ["Residential", "Villas", "Commercial", "Residential Apartments", "Residential + Commercial Apartments"];
   var propOf = function (o) { var p = String(o.property || "").trim(); return !p || p === "(Blank)" ? "(Blank)" : p === "Res" ? "Residential" : p === "Com" ? "Commercial" : p; };
-  var catOf = function (o) { return FKEY[key(o.sector)] ? "File" : propOf(o); };
+  // villas are Villas wherever they are, Sun Flower included (hassan, 2026-12-20: "add sunflower villas in villas")
+  var catOf = function (o) { var p = propOf(o); return p === "Villas" ? p : FKEY[key(o.sector)] ? "File" : p; };
   // categories present: the known types first, any other type next, then File, then (Blank)
   var catList = function (seen) {
     var out = ORDER.filter(function (c) { return seen[c]; });
@@ -32,23 +33,19 @@
     m = m || [];
     var zero = function () { return { n: 0, sale: 0, inv: 0, rec: 0, bal: 0 }; };
     var add = function (t, r) { Object.keys(t).forEach(function (f) { t[f] += r[f]; }); };
-    var by = {}, tot = {}, grand = zero(), seen = {};
+    var tot = {}, grand = zero(), seen = {};
     m.forEach(function (o) { seen[catOf(o)] = 1; });
     var CATS = catList(seen);
-    CATS.forEach(function (c) { by[c] = {}; tot[c] = zero(); });
+    CATS.forEach(function (c) { tot[c] = zero(); });
     m.forEach(function (o) {
-      var c = catOf(o), s = o.sector || "(Blank)", r = by[c][s] || (by[c][s] = zero());
       var x = { n: 1, sale: saleOf(o), inv: +o.invoiced || 0, rec: +o.received || 0, bal: +o.balance || 0 };
-      add(r, x); add(tot[c], x); add(grand, x);
+      add(tot[catOf(o)], x); add(grand, x);
     });
-    var cells = function (a, b, r) { return [a, b, r.n, r.sale, r.inv, r.rec, r.bal, r.sale ? r.rec / r.sale : ""]; };
-    var rows = [];
-    CATS.forEach(function (c) {
-      Object.keys(by[c]).sort(function (a, b) { return by[c][b].sale - by[c][a].sale; }).forEach(function (s) { rows.push({ cells: cells(s, c, by[c][s]), kind: "row", f: { sector: s } }); });
-      rows.push({ cells: cells("Total " + c.toLowerCase(), "", tot[c]), kind: "sub" });
-    });
-    rows.push({ cells: cells("Grand total", "", grand), kind: "total" });
-    var table = { cols: [{ label: "Sector", type: "text" }, { label: "Category", type: "text" }, { label: "No. of orders", type: "count" },
+    // categories only, no sector detail (hassan, 2026-12-20: "just need the categories not the detail")
+    var cells = function (a, r) { return [a, r.n, r.sale, r.inv, r.rec, r.bal, r.sale ? r.rec / r.sale : ""]; };
+    var rows = CATS.map(function (c) { return { cells: cells(c, tot[c]), kind: "row" }; });
+    rows.push({ cells: cells("Grand total", grand), kind: "total" });
+    var table = { cols: [{ label: "Category", type: "text" }, { label: "No. of orders", type: "count" },
       { label: "Sale value", type: "money" }, { label: "Invoiced", type: "money" }, { label: "Received", type: "money" },
       { label: "Balance", type: "money" }, { label: "Received % of sale", type: "pct" }], rows: rows };
 
@@ -59,16 +56,15 @@
     if (heads && heads.length && cash && cash.length) {
       // split weights per plot sector: sale value of each category's orders in it (all orders, not only the filtered ones)
       var w = {};
-      (all || m).forEach(function (o) { var kk = key(o.sector); if (!kk || FKEY[kk]) return; var c = catOf(o), x = w[kk] || (w[kk] = {}); x[c] = (x[c] || 0) + (saleOf(o) || 1); });
+      (all || m).forEach(function (o) { var kk = key(o.sector); if (!kk) return; var c = catOf(o), x = w[kk] || (w[kk] = {}); x[c] = (x[c] || 0) + (saleOf(o) || 1); });
       var blank = function () { var b = { U: 0 }; CATS.forEach(function (c) { b[c] = 0; }); return b; };
       var inM = {}; months.forEach(function (k) { inM[k] = blank(); });
       heads.forEach(function (h) {
         var b = inM[h.month]; if (!b || cash.indexOf(h.head) < 0) return;
         var kk = key(h.sector), a = +h.amount || 0;
         if (kk === "suspense" || /un-?applied/i.test(h.sector || "")) { b.U += a; return; }
-        if (FKEY[kk]) { b.File = (b.File || 0) + a; return; }
         var x = w[kk], ks = x ? Object.keys(x) : [], sw = ks.reduce(function (t, c) { return t + x[c]; }, 0);
-        if (!sw) { b.Residential = (b.Residential || 0) + a; return; } // a sector with no orders: residential
+        if (!sw) { var d = FKEY[kk] ? "File" : "Residential"; b[d] = (b[d] || 0) + a; return; } // a sector with no orders
         if (ks.length > 1) mixed[h.sector] = 1;
         ks.forEach(function (c) { b[c] = (b[c] || 0) + a * x[c] / sw; });
       });
@@ -98,10 +94,28 @@
       { l: "Cash collection, " + (X.span || "-"), v: X.coll ? h.money(X.coll.grand) : "-", s: "Receipt vs Applied, cash banks" }]);
   }
 
+  // charts: balance share (donut), sale / received / balance per category (bars), monthly cash by category (stacked bars)
+  function chart(X, h) {
+    if (!X) return;
+    var pal = h.palette().concat([h.css("--c-sur") || "#999", h.css("--c-inv") || "#777"]);
+    var cs = X.cats.filter(function (c) { return X.tot[c] && X.tot[c].n; }), col = cs.map(function (c, i) { return pal[i % pal.length]; });
+    var pos = cs.filter(function (c) { return X.tot[c].bal > 0; });
+    h.donut("c-catb", pos, pos.map(function (c) { return X.tot[c].bal; }), pos.map(function (c) { return col[cs.indexOf(c)]; }));
+    h.bars("c-cats", { labels: cs, keys: [], legend: true, fmt: function (v, ds) { return ds.label === "Sale value" ? h.money(v) : ""; },
+      sets: [["Sale value", "sale", "--c-sales"], ["Received", "rec", "--c-rec"], ["Balance", "bal", "--c-bal"]].map(function (m) { return { label: m[0], data: cs.map(function (c) { return X.tot[c][m[1]]; }), color: h.css(m[2]) }; }) });
+    if (X.coll) {
+      var mc = X.coll.cols.slice(1, -1).map(function (c) { return c.label; }), mr = X.coll.rows.filter(function (r) { return r.kind === "row"; });
+      h.bars("c-catm", { labels: mr.map(function (r) { return r.cells[0].replace(/^(\w{3})\w* (\d{4})$/, "$1 $2"); }), keys: [], legend: true, stacked: true,
+        sets: mc.map(function (c, i) { var j = cs.indexOf(c); return { label: c, data: mr.map(function (r) { return r.cells[i + 1]; }), color: j >= 0 ? col[j] : c === "Un-applied Receipts" ? h.css("--line") || "#bbb" : pal[(cs.length + i) % pal.length] }; }) });
+    }
+  }
+
   function html(X, h) {
     if (!X) return '<p class="callout">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>';
     return h.kp + '<div class="fs-secw fs-cat">' +
-      h.card("Category-wise breakdown", h.table(X.table), "Files = the file sectors of Sector-wise Breakdown (villas or shops in a file sector count as File); other orders go by their property type in the Paid Percentage export. Sale, invoiced, received and balance in millions (M), order by order. Received % = received ÷ sale.") +
+      h.row(h.card("Balance by category", h.canvas("c-catb")), h.card("Sale value, received and balance", h.canvas("c-cats"))) +
+      h.card("Category-wise breakdown", h.table(X.table), "Files = the file sectors of Sector-wise Breakdown; villas count as Villas wherever they are, Sun Flower included; other orders go by their property type in the Paid Percentage export. Sale, invoiced, received and balance in millions (M), order by order. Received % = received ÷ sale.") +
+      (X.coll ? h.card("Monthly cash collection by category, " + X.span + " (chart)", h.canvas("c-catm")) : "") +
       h.card("Monthly cash collection by category, " + X.span, X.coll ? h.table({ cols: X.coll.cols, rows: X.coll.rows }) : '<p class="callout">Upload the Receipt vs Applied export under Data sources to see the monthly collection.</p>',
         "Cash = receipts in the cash banks (Receipt vs Applied export), full rupees. " + (X.picked ? "Months = the months picked in the period filter." : "January to the report month; pick months in the period filter to change them.") +
         (X.mixed.length ? " " + X.mixed.join(", ") + (X.mixed.length > 1 ? " have" : " has") + " orders of more than one category; that export has no order numbers, so their cash is split by the sale value of each, an estimate." : "")) + "</div>";
@@ -114,5 +128,5 @@
     localStorage.setItem("taj-cat-ticked", "1");
   } catch (e) { /* storage blocked */ }
 
-  window.FS_CAT = { build: build, kpis: kpis, html: html };
+  window.FS_CAT = { build: build, kpis: kpis, html: html, chart: function (X, h) { try { chart(X, h); } catch (e) { /* page without charts */ } } };
 })();

@@ -421,10 +421,10 @@ function taj_category_hooks(string $html): string
             => "    [\"catwise\", \"Category-wise Breakdown\", \"Overview\", \"Category-wise breakdown\", \"Residential, commercial and files: orders, sale, received, balance, and monthly cash collection for the picked months.\", \"TAJ Residencia - Category-wise breakdown as at\"],\n$0",
         '"Overview", ["summary", "secwise", "bankday", "till",' => '"Overview", ["summary", "secwise", "catwise", "bankday", "till",',
         'var PDF_ORDER = FS_KEEP(["summary", "secwise", "bankday", ' => 'var PDF_ORDER = FS_KEEP(["summary", "secwise", "catwise", "bankday", ',
-        '    secwise: { charts: {}, tables: [[0, 0, 1, 1]] },' => "$0\n    catwise: { charts: {}, tables: [[0, 0, 1, .6], [0, .64, 1, .36]] },",
+        '    secwise: { charts: {}, tables: [[0, 0, 1, 1]] },' => "$0\n    catwise: { charts: { \"c-catb\": [0, 0, .42, .32], \"c-cats\": [.44, 0, .56, .32] }, tables: [[0, .35, 1, .22], [0, .6, 1, .4]] },",
         '      case "secwise": return ' => "      case \"catwise\": return $c ? FS_CAT.kpis(r.fscat, { money: money, nf: nf0 }) : [];\n$0",
-        '      case "secwise": html = ' => "      case \"catwise\": html = $c ? FS_CAT.html(r.fscat, { kp: kp, card: card, table: table, nf: nf0 }) : '<p class=\"callout\">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>'; break;\n$0",
-        '    if (tab === "secwise" && window.FS_SEC) ' => "    if (tab === \"catwise\" && window.FS_SEC) FS_SEC.fit();\n$0",
+        '      case "secwise": html = ' => "      case \"catwise\": html = $c ? FS_CAT.html(r.fscat, { kp: kp, card: card, table: table, nf: nf0, row: row, canvas: canvas }) : '<p class=\"callout\">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>'; break;\n$0",
+        '    if (tab === "secwise" && window.FS_SEC) ' => "    if (tab === \"catwise\" && $c) FS_CAT.chart(r.fscat, { bars: bars, donut: donut, palette: palette, css: css, money: money });\n$0",
         '      case "secwise": if (r.fssec) T(' => "      case \"catwise\": if (r.fscat) { T(\"Category-wise breakdown\", r.fscat.table); if (r.fscat.coll) T(\"Monthly cash collection by category, \" + r.fscat.span, { cols: r.fscat.coll.cols, rows: r.fscat.coll.rows }); } break;\n$0",
     ];
     foreach ($pairs as $find => $with) {
