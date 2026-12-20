@@ -42,23 +42,16 @@
       add(tot[catOf(o)], x); add(grand, x);
     });
     // categories only, no sector detail (hassan, 2026-12-20: "just need the categories not the detail")
-    var cells = function (a, r) { return [a, r.n, r.sale, r.inv, r.rec, r.bal, r.sale ? r.rec / r.sale : ""]; };
-    var rows = CATS.map(function (c) { return { cells: cells(c, tot[c]), kind: "row" }; });
-    rows.push({ cells: cells("Grand total", grand), kind: "total" });
-    var table = { cols: [{ label: "Category", type: "text" }, { label: "No. of orders", type: "count" },
-      { label: "Sale value", type: "money" }, { label: "Invoiced", type: "money" }, { label: "Received", type: "money" },
-      { label: "Balance", type: "money" }, { label: "Received % of sale", type: "pct" }], rows: rows };
-
     // monthly cash collection by category
     var cur = cut.getFullYear() * 12 + cut.getMonth(), months = [];
     if (sel && sel.length) months = sel.slice(); else for (var k = cut.getFullYear() * 12; k <= cur; k++) months.push(k);
-    var coll = null, mixed = {};
+    var coll = null, mixed = {}, prev = cur - 1, pc = {}, cc = {};
     if (heads && heads.length && cash && cash.length) {
       // split weights per plot sector: sale value of each category's orders in it (all orders, not only the filtered ones)
       var w = {};
       (all || m).forEach(function (o) { var kk = key(o.sector); if (!kk) return; var c = catOf(o), x = w[kk] || (w[kk] = {}); x[c] = (x[c] || 0) + (saleOf(o) || 1); });
       var blank = function () { var b = { U: 0 }; CATS.forEach(function (c) { b[c] = 0; }); return b; };
-      var inM = {}; months.forEach(function (k) { inM[k] = blank(); });
+      var inM = {}; months.concat([prev, cur]).forEach(function (k) { inM[k] = inM[k] || blank(); });
       heads.forEach(function (h) {
         var b = inM[h.month]; if (!b || cash.indexOf(h.head) < 0) return;
         var kk = key(h.sector), a = +h.amount || 0;
@@ -69,6 +62,7 @@
         ks.forEach(function (c) { b[c] = (b[c] || 0) + a * x[c] / sw; });
       });
       // a category that only has collection (its orders are filtered out) still gets a column
+      [prev, cur].forEach(function (k) { Object.keys(inM[k]).forEach(function (c) { (k === cur ? cc : pc)[c] = Math.round(inM[k][c] || 0); }); });
       months.forEach(function (k) { Object.keys(inM[k]).forEach(function (c) { if (c !== "U" && CATS.indexOf(c) < 0 && inM[k][c]) CATS.splice(CATS.indexOf("File") < 0 ? CATS.length : CATS.indexOf("File"), 0, c); }); });
       var T = blank(), crow = [];
       months.forEach(function (k) {
@@ -82,16 +76,30 @@
       coll = { cols: [{ label: "Month", type: "text" }].concat(CATS.map(function (c) { return { label: c, type: "count" }; }), [{ label: "Un-applied Receipts", type: "count" }, { label: "Total", type: "count" }]),
         rows: crow.slice(0, -1), total: T, grand: gt, share: crow[crow.length - 1] };
     }
+    // categories only, with last month's and the report month's cash, as on Sector-wise Breakdown
+    // (hassan, 2026-12-20: "just the categories ... last month collection and current month collection like that")
+    var short = function (k) { return MN[k % 12].slice(0, 3) + " " + Math.floor(k / 12); };
+    var lm = "Last month (" + short(prev) + ")", cm = "Current month (" + short(cur) + ")", hasC = !!coll;
+    var cells = function (a, r, c) { return [a, r.n, r.sale, r.inv, r.rec, r.bal, r.sale ? r.rec / r.sale : ""].concat(hasC ? [pc[c] || 0, cc[c] || 0] : []); };
+    CATS.forEach(function (c) { tot[c] = tot[c] || zero(); });
+    var rows = CATS.filter(function (c) { return tot[c].n || pc[c] || cc[c]; }).map(function (c) { return { cells: cells(c, tot[c], c), kind: "row" }; });
+    if (hasC && (pc.U || cc.U)) rows.push({ cells: ["Un-applied Receipts", "", "", "", "", "", ""].concat([pc.U || 0, cc.U || 0]), kind: "row" });
+    var sumc = function (o) { return Object.keys(o).reduce(function (q, k) { return q + (o[k] || 0); }, 0); };
+    rows.push({ cells: [ "Grand total", grand.n, grand.sale, grand.inv, grand.rec, grand.bal, grand.sale ? grand.rec / grand.sale : ""].concat(hasC ? [sumc(pc), sumc(cc)] : []), kind: "total" });
+    var table = { cols: [{ label: "Category", type: "text" }, { label: "No. of orders", type: "count" },
+      { label: "Sale value", type: "money" }, { label: "Invoiced", type: "money" }, { label: "Received", type: "money" },
+      { label: "Balance", type: "money" }, { label: "Received % of sale", type: "pct" }].concat(hasC ? [{ label: lm + " Cash", type: "count", group: lm }, { label: cm + " Cash", type: "count", group: cm }] : []), rows: rows };
     var span = months.length ? (months.length === 1 ? mlab(months[0]) : mlab(months[0]) + " to " + mlab(months[months.length - 1])) : "";
-    return { cats: CATS, table: table, tot: tot, grand: grand, coll: coll, mixed: Object.keys(mixed).sort(), span: span, picked: !!(sel && sel.length) };
+    return { cats: CATS, table: table, last: sumc(pc), now: sumc(cc), lm: short(prev), cm: short(cur), tot: tot, grand: grand, coll: coll, mixed: Object.keys(mixed).sort(), span: span, picked: !!(sel && sel.length) };
   }
 
   function kpis(X, h) {
     if (!X) return [];
     var k = function (c, hero) { var t = X.tot[c] || { n: 0, sale: 0, rec: 0, bal: 0 }; return { l: c + " balance", v: h.money(t.bal), s: h.nf.format(t.n) + (t.n === 1 ? " order · " : " orders · ") + (t.sale ? (t.rec / t.sale * 100).toFixed(1) + "% received" : "-"), hero: hero }; };
-    var top = X.cats.filter(function (c) { return X.tot[c] && X.tot[c].n; }).sort(function (a, b) { return X.tot[b].bal - X.tot[a].bal; }).slice(0, 3);
+    var top = X.cats.filter(function (c) { return X.tot[c] && X.tot[c].n; }).sort(function (a, b) { return X.tot[b].bal - X.tot[a].bal; }).slice(0, 2);
     return top.map(function (c, i) { return k(c, !i); }).concat([
-      { l: "Cash collection, " + (X.span || "-"), v: X.coll ? h.money(X.coll.grand) : "-", s: "Receipt vs Applied, cash banks" }]);
+      { l: X.lm + " cash collection", v: X.coll ? h.money(X.last) : "-", s: "Receipt vs Applied, cash banks" },
+      { l: X.cm + " cash collection", v: X.coll ? h.money(X.now) : "-", s: "Receipt vs Applied, cash banks" }]);
   }
 
   // charts: balance share (donut), sale / received / balance per category (bars), monthly cash by category (stacked bars)
@@ -114,7 +122,7 @@
     if (!X) return '<p class="callout">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>';
     return h.kp + '<div class="fs-secw fs-cat">' +
       h.row(h.card("Balance by category", h.canvas("c-catb")), h.card("Sale value, received and balance", h.canvas("c-cats"))) +
-      h.card("Category-wise breakdown", h.table(X.table), "Files = the file sectors of Sector-wise Breakdown; villas count as Villas wherever they are, Sun Flower included; other orders go by their property type in the Paid Percentage export. Sale, invoiced, received and balance in millions (M), order by order. Received % = received ÷ sale.") +
+      h.card("Category-wise breakdown", h.table(X.table), "Files = the file sectors of Sector-wise Breakdown; villas count as Villas wherever they are, Sun Flower included; other orders go by their property type in the Paid Percentage export. Sale, invoiced, received and balance in millions (M), order by order. Received % = received ÷ sale. Last and current month cash in full rupees; current month = the report month.") +
       (X.coll ? h.card("Monthly cash collection by category, " + X.span + " (chart)", h.canvas("c-catm")) : "") +
       h.card("Monthly cash collection by category, " + X.span, X.coll ? h.table({ cols: X.coll.cols, rows: X.coll.rows }) : '<p class="callout">Upload the Receipt vs Applied export under Data sources to see the monthly collection.</p>',
         "Cash = receipts in the cash banks (Receipt vs Applied export), full rupees. " + (X.picked ? "Months = the months picked in the period filter." : "January to the report month; pick months in the period filter to change them.") +
