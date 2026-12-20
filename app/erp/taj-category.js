@@ -16,7 +16,8 @@
   var ORDER = ["Residential", "Villas", "Commercial", "Residential Apartments", "Residential + Commercial Apartments"];
   var propOf = function (o) { var p = String(o.property || "").trim(); return !p || p === "(Blank)" ? "(Blank)" : p === "Res" ? "Residential" : p === "Com" ? "Commercial" : p; };
   // villas are Villas wherever they are, Sun Flower included (hassan, 2026-12-20: "add sunflower villas in villas")
-  var catOf = function (o) { var p = propOf(o); return p === "Villas" ? p : FKEY[key(o.sector)] ? "File" : p; };
+  var UA = "Un-applied Receipts", isUA = function (sec) { return key(sec) === "suspense" || /un-?applied/i.test(sec || ""); };
+  var catOf = function (o) { if (isUA(o.sector)) return UA; var p = propOf(o); return p === "Villas" ? p : FKEY[key(o.sector)] ? "File" : p; };
   // categories present: the known types first, any other type next, then File, then (Blank)
   var catList = function (seen) {
     var out = ORDER.filter(function (c) { return seen[c]; });
@@ -34,8 +35,9 @@
     var zero = function () { return { n: 0, sale: 0, inv: 0, rec: 0, bal: 0 }; };
     var add = function (t, r) { Object.keys(t).forEach(function (f) { t[f] += r[f]; }); };
     var tot = {}, grand = zero(), seen = {};
-    m.forEach(function (o) { seen[catOf(o)] = 1; });
+    m.forEach(function (o) { var c = catOf(o); if (c !== UA) seen[c] = 1; });
     var CATS = catList(seen);
+    tot[UA] = zero();
     CATS.forEach(function (c) { tot[c] = zero(); });
     m.forEach(function (o) {
       var x = { n: 1, sale: saleOf(o), inv: +o.invoiced || 0, rec: +o.received || 0, bal: +o.balance || 0 };
@@ -49,7 +51,7 @@
     if (heads && heads.length && cash && cash.length) {
       // split weights per plot sector: sale value of each category's orders in it (all orders, not only the filtered ones)
       var w = {};
-      (all || m).forEach(function (o) { var kk = key(o.sector); if (!kk) return; var c = catOf(o), x = w[kk] || (w[kk] = {}); x[c] = (x[c] || 0) + (saleOf(o) || 1); });
+      (all || m).forEach(function (o) { var kk = key(o.sector); if (!kk || isUA(o.sector)) return; var c = catOf(o), x = w[kk] || (w[kk] = {}); x[c] = (x[c] || 0) + (saleOf(o) || 1); });
       var blank = function () { var b = { U: 0 }; CATS.forEach(function (c) { b[c] = 0; }); return b; };
       var inM = {}; months.concat([prev, cur]).forEach(function (k) { inM[k] = inM[k] || blank(); });
       heads.forEach(function (h) {
@@ -83,7 +85,9 @@
     var cells = function (a, r, c) { return [a, r.n, r.sale, r.inv, r.rec, r.bal, r.sale ? r.rec / r.sale : ""].concat(hasC ? [pc[c] || 0, cc[c] || 0] : []); };
     CATS.forEach(function (c) { tot[c] = tot[c] || zero(); });
     var rows = CATS.filter(function (c) { return tot[c].n || pc[c] || cc[c]; }).map(function (c) { return { cells: cells(c, tot[c], c), kind: "row" }; });
-    if (hasC && (pc.U || cc.U)) rows.push({ cells: ["Un-applied Receipts", "", "", "", "", "", ""].concat([pc.U || 0, cc.U || 0]), kind: "row" });
+    // Un-applied Receipts as a category of its own, always shown (hassan, 2026-12-20: "add un applied receipt as category")
+    var ua = tot[UA];
+    rows.push({ cells: [UA, ua.n, ua.sale, ua.inv, ua.rec, ua.bal, ua.sale ? ua.rec / ua.sale : ""].concat(hasC ? [pc.U || 0, cc.U || 0] : []), kind: "row" });
     var sumc = function (o) { return Object.keys(o).reduce(function (q, k) { return q + (o[k] || 0); }, 0); };
     rows.push({ cells: [ "Grand total", grand.n, grand.sale, grand.inv, grand.rec, grand.bal, grand.sale ? grand.rec / grand.sale : ""].concat(hasC ? [sumc(pc), sumc(cc)] : []), kind: "total" });
     var table = { cols: [{ label: "Category", type: "text" }, { label: "No. of orders", type: "count" },
