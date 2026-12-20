@@ -107,3 +107,13 @@ body.ro #navnew,body.ro .btn[data-act^="new"]{display:none}
 .kpis.sm .kpi b{font-size:11.5pt;margin-top:1px}.kpis.sm .kpi span{font-size:9pt}.kpis.sm .kpi em{display:none}
 table.dsheet tr.dfirst td{border-top:1px solid color-mix(in srgb,var(--ink) 25%,transparent)}
 table.dsheet td{border-bottom-color:transparent}
+/* Auto-hide sidebar (hassan 2026-12-20): on a computer screen the menu is tucked away to a thin strip on the left so the
+   sheets get the full width; moving the mouse to the left edge (or tabbing into it) slides it out over the page. */
+@media (min-width:861px) and (hover:hover){
+#app{grid-template-columns:minmax(0,1fr)}
+nav{position:fixed;left:0;top:0;width:220px;height:100vh;z-index:50;transform:translateX(calc(-100% + 10px));transition:transform .18s ease .35s,box-shadow .18s ease .35s;overflow-y:auto}
+nav::after{content:"\203A";position:absolute;right:0;top:50%;width:10px;margin-top:-22px;height:44px;display:grid;place-items:center;color:#fff;font-size:14px;opacity:.75;pointer-events:none;transition:opacity .1s ease .35s}
+nav:hover,nav:focus-within{transform:none;box-shadow:6px 0 24px #0000004d;transition-delay:0s}
+nav:hover::after,nav:focus-within::after{opacity:0;transition-delay:0s}
+#app>nav+*{margin-left:10px}
+}
