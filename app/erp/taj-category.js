@@ -126,11 +126,10 @@
     if (!X) return '<p class="callout">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>';
     return h.kp + '<div class="fs-secw fs-cat">' +
       h.row(h.card("Balance by category", h.canvas("c-catb")), h.card("Sale value, received and balance", h.canvas("c-cats"))) +
-      h.card("Category-wise breakdown", h.table(X.table), "Files = the file sectors of Sector-wise Breakdown; villas count as Villas wherever they are, Sun Flower included; other orders go by their property type in the Paid Percentage export. Sale, invoiced, received and balance in millions (M), order by order. Received % = received ÷ sale. Last and current month cash in full rupees; current month = the report month.") +
+      // no explanation text under the headings (hassan, 2026-12-20: "remove the texts after headings")
+      h.card("Category-wise breakdown", h.table(X.table)) +
       (X.coll ? h.card("Monthly cash collection by category, " + X.span + " (chart)", h.canvas("c-catm")) : "") +
-      h.card("Monthly cash collection by category, " + X.span, X.coll ? h.table({ cols: X.coll.cols, rows: X.coll.rows }) : '<p class="callout">Upload the Receipt vs Applied export under Data sources to see the monthly collection.</p>',
-        "Cash = receipts in the cash banks (Receipt vs Applied export), full rupees. " + (X.picked ? "Months = the months picked in the period filter." : "January to the report month; pick months in the period filter to change them.") +
-        (X.mixed.length ? " " + X.mixed.join(", ") + (X.mixed.length > 1 ? " have" : " has") + " orders of more than one category; that export has no order numbers, so their cash is split by the sale value of each, an estimate." : "")) + "</div>";
+      h.card("Monthly cash collection by category, " + X.span, X.coll ? h.table({ cols: X.coll.cols, rows: X.coll.rows }) : '<p class="callout">Upload the Receipt vs Applied export under Data sources to see the monthly collection.</p>') + "</div>";
   }
 
   // tick the new page once in a saved "ticked reports" list (Export PDF > Choose dashboards, Present > Ticked)
