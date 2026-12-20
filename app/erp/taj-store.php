@@ -10,7 +10,7 @@ const TAJ_MAX_ASSET = 15 * 1024 * 1024;  // bytes per uploaded export, as sent
 const TAJ_MAX_JSON = 80 * 1024 * 1024;   // bytes per export once unzipped
 // Reports an admin can take out of the dashboard menu. Hidden for everyone; no data is deleted.
 const TAJ_REPORTS = [
-    'Receivables' => ['summary' => 'Summary', 'secwise' => 'Sector-wise Breakdown', 'bankday' => 'Bank-wise Daily Collection', 'till' => 'Receivables Till', 'history' => 'Balance History', 'dormant' => 'Dormant / Active',
+    'Receivables' => ['summary' => 'Summary', 'secwise' => 'Sector-wise Breakdown', 'catwise' => 'Category-wise Breakdown', 'bankday' => 'Bank-wise Daily Collection', 'till' => 'Receivables Till', 'history' => 'Balance History', 'dormant' => 'Dormant / Active',
         'overdue' => 'Overdue Instalments', 'plan' => 'Plan Completion', 'status' => 'By Sector Status', 'property' => 'By Property', 'file' => 'File Status'],
     'Collections' => ['collection' => 'Collections', 'trend' => 'Year Trend', 'heads' => 'Account Heads', 'pace' => 'Collection Pace', 'targets' => 'Collection Targets', 'exceptions' => 'Exceptions'],
     'Recovery' => ['desk' => 'Recovery Desk', 'lookup' => 'Customer Statement'],
@@ -155,6 +155,7 @@ function taj_inject(array $me): string
         . '<script>' . file_get_contents(__DIR__ . '/taj-applied.js') . '</script>'
         . '<script>' . file_get_contents(__DIR__ . '/taj-year.js') . '</script>'
         . '<script>' . file_get_contents(__DIR__ . '/taj-sector.js') . '</script>'
+        . '<script>' . file_get_contents(__DIR__ . '/taj-category.js') . '</script>'
         . chat_inject($me, 'taj')
         // Sign-out and user management happen in the ERP itself.
         . '<style>#lock,[data-tab="users"],.mod:has([data-mod="admin"]){display:none!important}'
@@ -408,6 +409,35 @@ function taj_bankday_hooks(string $html): string
     return $html;
 }
 
+// Category-wise Breakdown after Sector-wise Breakdown (taj-category.js; hassan, 2026-12-20): Residential, Commercial and
+// File with sale, invoiced, received, balance, and monthly cash collection for the picked period. Runs after
+// taj_bankday_hooks (its anchors include "bankday"); nothing changes unless every anchor is found once.
+function taj_category_hooks(string $html): string
+{
+    $c = 'window.FS_CAT';
+    $pairs = [
+        '      fssec: window.FS_SEC ? FS_SEC.build(' => "      fscat: $c ? FS_CAT.build(m, model.heads ? filt(model.heads, F, []) : null, cut, CFG.cashBanks, sel, model.orders) : null,\n$0",
+        '    ["pace", "Collection Pace", "Collection control",'
+            => "    [\"catwise\", \"Category-wise Breakdown\", \"Overview\", \"Category-wise breakdown\", \"Residential, commercial and files: orders, sale, received, balance, and monthly cash collection for the picked months.\", \"TAJ Residencia - Category-wise breakdown as at\"],\n$0",
+        '"Overview", ["summary", "secwise", "bankday", "till",' => '"Overview", ["summary", "secwise", "catwise", "bankday", "till",',
+        'var PDF_ORDER = FS_KEEP(["summary", "secwise", "bankday", ' => 'var PDF_ORDER = FS_KEEP(["summary", "secwise", "catwise", "bankday", ',
+        '    secwise: { charts: {}, tables: [[0, 0, 1, 1]] },' => "$0\n    catwise: { charts: {}, tables: [[0, 0, 1, .6], [0, .64, 1, .36]] },",
+        '      case "secwise": return ' => "      case \"catwise\": return $c ? FS_CAT.kpis(r.fscat, { money: money, nf: nf0 }) : [];\n$0",
+        '      case "secwise": html = ' => "      case \"catwise\": html = $c ? FS_CAT.html(r.fscat, { kp: kp, card: card, table: table, nf: nf0 }) : '<p class=\"callout\">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>'; break;\n$0",
+        '    if (tab === "secwise" && window.FS_SEC) ' => "    if (tab === \"catwise\" && window.FS_SEC) FS_SEC.fit();\n$0",
+        '      case "secwise": if (r.fssec) T(' => "      case \"catwise\": if (r.fscat) { T(\"Category-wise breakdown\", r.fscat.table); if (r.fscat.coll) T(\"Monthly cash collection by category, \" + r.fscat.span, { cols: r.fscat.coll.cols, rows: r.fscat.coll.rows }); } break;\n$0",
+    ];
+    foreach ($pairs as $find => $with) {
+        if (substr_count($html, $find) !== 1) {
+            return $html;
+        }
+    }
+    foreach ($pairs as $find => $with) {
+        $html = str_replace($find, str_replace('$0', $find, $with), $html);
+    }
+    return $html;
+}
+
 // "Suspense" sector shown as "Un-applied Receipts" everywhere in TAJ (hassan, 2026-12-16): renamed as orders and
 // receipt heads are prepared, so pages, filters and exports all use the new name.
 function taj_unapplied_hooks(string $html): string
@@ -450,7 +480,7 @@ function taj_exorder_hooks(string $html): string
 function taj_wording(string $html): string
 {
     $html = taj_exorder_hooks($html);
-    $html = taj_scope_hooks(taj_cash_hooks(taj_unapplied_hooks(taj_bankday_hooks(taj_sector_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html))))))));
+    $html = taj_scope_hooks(taj_cash_hooks(taj_unapplied_hooks(taj_category_hooks(taj_bankday_hooks(taj_sector_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html)))))))));
     return strtr($html, [
         'ask the report owner to raise your access in the Share menu.' => 'ask an ERP admin for View and upload access.',
         '>claude.ai account</th>' => '>ERP account</th>',
