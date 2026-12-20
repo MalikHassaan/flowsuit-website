@@ -1,4 +1,5 @@
 # bltpak.com: use www, block direct access to settings, cache static files.
+DirectoryIndex index.php index.html
 RewriteEngine On
 RewriteCond %{HTTP_HOST} ^bltpak\.com$ [NC]
 RewriteRule ^ https://www.bltpak.com%{REQUEST_URI} [R=301,L]
