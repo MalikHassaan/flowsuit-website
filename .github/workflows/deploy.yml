@@ -57,29 +57,3 @@ jobs:
           server-dir: public_html/
 
 
-  # bltpak.com (BLT Brilliant Elevator Pakistan) on its own GoDaddy cPanel (118.139.182.77).
-  # Only one secret is needed: BLT_FTP_PASSWORD (FTP account deploy@bltpak.com, rooted at the cPanel home folder).
-  # Skipped until that secret is set.
-  deploy-blt:
-    runs-on: ubuntu-latest
-    env:
-      BLT_PW: ${{ secrets.BLT_FTP_PASSWORD }}
-    steps:
-      - name: Skip until BLT_FTP_PASSWORD is set
-        if: env.BLT_PW == ''
-        run: echo "BLT_FTP_PASSWORD is not set yet, bltpak.com not deployed."
-
-      - uses: actions/checkout@v4
-        if: env.BLT_PW != ''
-
-      - name: Upload bltpak.com
-        if: env.BLT_PW != ''
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
-        with:
-          server: 118.139.182.77
-          username: deploy@bltpak.com
-          password: ${{ secrets.BLT_FTP_PASSWORD }}
-          protocol: ftps
-          local-dir: ./blt/public/
-          server-dir: public_html/
-          state-name: .ftp-deploy-sync-state-blt.json
