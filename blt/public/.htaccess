@@ -1,0 +1,21 @@
+# bltpak.com: use www, block direct access to settings, cache static files.
+RewriteEngine On
+RewriteCond %{HTTP_HOST} ^bltpak\.com$ [NC]
+RewriteRule ^ https://www.bltpak.com%{REQUEST_URI} [R=301,L]
+<Files "config.php">
+  Require all denied
+</Files>
+Options -Indexes
+<IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "SAMEORIGIN"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>
+<IfModule mod_expires.c>
+  ExpiresActive On
+  ExpiresByType text/css "access plus 1 year"
+  ExpiresByType image/svg+xml "access plus 1 month"
+</IfModule>
+<IfModule mod_deflate.c>
+  AddOutputFilterByType DEFLATE text/html text/css image/svg+xml application/xml
+</IfModule>
