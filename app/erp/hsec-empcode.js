@@ -23,6 +23,11 @@
     if (new RegExp("^" + p + "-\\d+$").test(c)) return c;
     if (/^\d+$/.test(c)) return p + "-" + String(+c);                               // typed staff number
     if (isNew && /^EMP-([A-Z0-9]+-)?\d+$/.test(c)) return next(rec.entity, rec.id);     // the app's own suggestion
+    // moved to another company, or an old code made under another company (hassan, 2026-12-20: JPL payroll showed
+    // EMP-HSEC-0038): give it this company's prefix, keeping the number when it is free
+    var m = c.match(/^(?:EMP-)?([A-Z0-9]+)-(\d+)$/), cos = {};
+    emps().forEach(function (e) { if (pre(e.entity)) cos[pre(e.entity)] = 1; });
+    if (m && m[1] !== p && (cos[m[1]] || /^EMP-/.test(c))) { var k = p + "-" + String(+m[2]); return taken(k, rec.id) ? next(rec.entity, rec.id) : k; }
     return rec.code;                                                                  // anything else typed is kept
   }
   function hook() {
