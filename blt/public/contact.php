@@ -1,43 +1,37 @@
 <?php
-// Contact form: emails the enquiry to config 'email'. Spam guards: hidden field, minimum fill time, per-IP limit.
-declare(strict_types=1);
-$c = require __DIR__ . '/config.php';
-if ($_SERVER['REQUEST_METHOD'] !== 'POST') { header('Location: /#contact', true, 303); exit; }
-
-function field(string $k, int $max): string {
-    $v = trim((string) ($_POST[$k] ?? ''));
-    $v = str_replace(["\r", "\0"], '', $v);
-    return mb_substr($v, 0, $max);
-}
-$back = fn(string $ok) => header('Location: /?sent=' . $ok . '#contact', true, 303);
-
-// Bots fill the hidden field or submit instantly: pretend success, send nothing.
-if (field('website', 10) !== '' || (time() - (int) ($_POST['t'] ?? 0)) < 3) { $back('1'); exit; }
-
-// At most 5 messages per IP per hour (small file store outside the web root when possible).
-$dir = is_dir(dirname(__DIR__) . '/bltpak-data') || @mkdir(dirname(__DIR__) . '/bltpak-data', 0700) ? dirname(__DIR__) . '/bltpak-data' : sys_get_temp_dir();
-$f = $dir . '/rate-' . hash('sha256', ($_SERVER['REMOTE_ADDR'] ?? '') . date('YmdH')) . '.txt';
-$n = (int) @file_get_contents($f);
-if ($n >= 5) { $back('0'); exit; }
-@file_put_contents($f, (string) ($n + 1));
-
-$name = str_replace("\n", ' ', field('name', 100));
-$email = field('email', 150);
-$msg = field('message', 4000);
-if ($name === '' || $msg === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) { $back('0'); exit; }
-
-$body = "New enquiry from bltpak.com\n\n"
-    . "Name: $name\nCompany: " . str_replace("\n", ' ', field('company', 120))
-    . "\nEmail: $email\nPhone: " . str_replace("\n", ' ', field('phone', 40))
-    . "\nBuilding type: " . str_replace("\n", ' ', field('type', 40))
-    . "\nFloors / stops: " . str_replace("\n", ' ', field('floors', 10))
-    . "\n\nMessage:\n$msg\n\n-- \nSent " . date('Y-m-d H:i') . ' from the website contact form.';
-$subject = '=?UTF-8?B?' . base64_encode('Website enquiry: ' . $name) . '?=';
-$headers = implode("\r\n", [
-    'From: BLT Pakistan website <noreply@bltpak.com>',
-    'Reply-To: ' . $email,
-    'Content-Type: text/plain; charset=UTF-8',
-    'X-Mailer: bltpak.com',
-]);
-$ok = @mail($c['email'], $subject, $body, $headers, '-fnoreply@bltpak.com');
-$back($ok ? '1' : '0');
+require __DIR__ . '/inc/layout.php';
+page_head($c, '/contact', 'Contact Us | BLT Brilliant Elevator Pakistan', 'Contact BLT Brilliant Elevator Pakistan in Karachi for elevator and escalator quotations, site surveys and maintenance. Email info@bltpak.com.');
+page_title('Contact us', 'Contact');
+$sent = $_GET['sent'] ?? '';
+$prod = mb_substr((string) ($_GET['product'] ?? ''), 0, 80);
+$wa = wa_link($c);
+?>
+<?php if ($sent === '1'): ?><div class="notice ok">Thank you. Your message has been sent and our team will reply soon.</div>
+<?php elseif ($sent === '0'): ?><div class="notice err">Sorry, your message could not be sent. Please email us at <a href="mailto:<?= e($c['email']) ?>"><?= e($c['email']) ?></a>.</div><?php endif; ?>
+<section class="sec">
+  <div class="wrap contact-grid">
+    <div>
+      <p class="kicker l">Get in touch</p>
+      <h2>Contact us now for support</h2>
+      <p class="sub">Tell us about your building and we will arrange a free site survey and quotation.</p>
+      <ul class="cinfo">
+        <li><i class="ic ic-pin"></i><div><b>Office</b><?= e($c['address']) ?></div></li>
+        <li><i class="ic ic-mail"></i><div><b>E-mail</b><a href="mailto:<?= e($c['email']) ?>"><?= e($c['email']) ?></a></div></li>
+        <?php if ($c['phone'] !== ''): ?><li><i class="ic ic-phone"></i><div><b>Phone</b><a href="tel:<?= e(preg_replace('/[^\d+]/', '', $c['phone'])) ?>"><?= e($c['phone']) ?></a></div></li><?php endif; ?>
+        <?php if ($wa !== ''): ?><li><i class="ic ic-phone"></i><div><b>WhatsApp</b><a href="<?= e($wa) ?>" target="_blank" rel="noopener">Chat with us</a></div></li><?php endif; ?>
+        <li><i class="ic ic-clock"></i><div><b>Hours</b><?= e($c['hours']) ?></div></li>
+      </ul>
+    </div>
+    <form class="form" method="post" action="/send.php">
+      <h3>Request a quote</h3>
+      <div class="row"><label>Your name<input name="name" required maxlength="100"></label><label>Company<input name="company" maxlength="120"></label></div>
+      <div class="row"><label>Email<input type="email" name="email" required maxlength="150"></label><label>Phone<input name="phone" maxlength="40"></label></div>
+      <div class="row"><label>Product<select name="type"><?php foreach (array_merge(array_column($D['elevators'], 1), array_column($D['escalators'], 1), ['Maintenance contract', 'Modernisation', 'Other']) as $o): ?><option<?= $o === $prod ? ' selected' : '' ?>><?= e($o) ?></option><?php endforeach; ?></select></label><label>Floors (stops)<input name="floors" inputmode="numeric" maxlength="10"></label></div>
+      <label>How can we help?<textarea name="message" rows="5" required maxlength="4000"></textarea></label>
+      <label class="hp" aria-hidden="true">Leave empty<input name="website" tabindex="-1" autocomplete="off"></label>
+      <input type="hidden" name="t" value="<?= time() ?>">
+      <button class="btn" type="submit">Send message</button>
+    </form>
+  </div>
+</section>
+<?php page_foot($c);
