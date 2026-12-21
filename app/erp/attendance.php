@@ -254,6 +254,14 @@ function att_api(string $sub): void
         chat_json(['error' => 'Not found'], 404);
     }
 
+    if ($sub === '/leave-decide') {   // the Approve / Reject buttons on the HSEC Leave request form
+        lf_schema($db);
+        $id = (int) ($_POST['id'] ?? 0);
+        $msg = lf_decide($me, $id, ($_POST['ok'] ?? '') === '1', att_hr($me));
+        $q = lf_get($id);
+        chat_json(['msg' => $msg, 'chain' => $q ? lf_chain_field($q) : null]);
+    }
+
     if ($sub === '/check') {
         $kind = ($_POST['kind'] ?? '') === 'out' ? 'out' : 'in';
         $p = att_punches_today($uid);
@@ -508,6 +516,10 @@ function att_page(bool $post): void
                 erp_redirect('/erp/m/attendance');
             }
         } elseif ($action === 'cancel') {
+            $cq = lf_get((int) ($_POST['id'] ?? 0));
+            if ($cq && (int) $cq['user_id'] === (int) $me['id'] && $cq['status'] === 'pending' && !$cq['line_at'] && !$cq['hod_at']) {
+                lf_sync_doc($me, (int) $cq['id'], $cq, true);   // its HSEC record (if made there) is marked Rejected
+            }
             $db->prepare("DELETE FROM att_requests WHERE id = ? AND user_id = ? AND status = 'pending' AND line_at IS NULL AND hod_at IS NULL")->execute([(int) ($_POST['id'] ?? 0), $me['id']]);
             erp_flash('Request cancelled.');
             erp_redirect('/erp/m/attendance');

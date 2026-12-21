@@ -308,16 +308,19 @@ function lf_decide(array $me, int $id, bool $approve, string $hr): string
     if (!$approve) {
         $db->prepare("UPDATE att_requests SET status = 'rejected', decided_by = ?, decided_at = ? WHERE id = ?")->execute([$me['id'], $now, $id]);
         att_tell((int) $q['user_id'], 'Your ' . strtolower(LF_LABEL[$q['leave_type']] ?? 'leave') . ', ' . lf_span($q) . ', was not approved by ' . $me['name'] . ' (' . LF_STAGE[$stage] . ').');
+        lf_sync_doc($me, $id);
         return 'Rejected.';
     }
     if ($stage === 'line') {
         $next = $q['hod_uid'] ? 'hod' : 'hr';
         $db->prepare('UPDATE att_requests SET stage = ?, line_at = ?, line_uid = ? WHERE id = ?')->execute([$next, $now, $me['id'], $id]);
         lf_notify($id);
+        lf_sync_doc($me, $id);
         return 'Approved. It goes to ' . LF_STAGE[$next] . ' next.';
     }
     if ($stage === 'hod') {
         $db->prepare("UPDATE att_requests SET stage = 'hr', hod_at = ?, hod_uid = ? WHERE id = ?")->execute([$now, $me['id'], $id]);
+        lf_sync_doc($me, $id);
         return 'Approved. It goes to HR next.';
     }
     $db->beginTransaction();
@@ -344,12 +347,23 @@ function lf_to_hsec(array $me, array $q): ?string
         $q['line_at'] ? ($names[$q['line_uid']] ?? '') . ' (line manager)' : '',
         $q['hod_at'] ? ($names[$q['hod_uid']] ?? '') . ' (head of department)' : '',
         $me['name'] . ' (HR)']));
+    $db = hsec_db();
+    $linked = !empty($q['hsec_id']) ? hsec_old($db, 'leave', (string) $q['hsec_id']) : null;
+    if ($linked !== null) {   // made on the HSEC Leave request form: that record is marked Approved
+        $rec = json_decode($linked, true) ?: [];
+        $rec['status'] = 'Approved';
+        $rec['approvedBy'] = implode(', ', $by);
+        $rec['chain'] = lf_chain_field(array_merge($q, ['status' => 'approved']));
+        $rec['updatedAt'] = date('c');
+        $v = (int) $db->query('SELECT COALESCE(MAX(ver), 0) + 1 FROM hsec_docs')->fetchColumn();
+        hsec_put($db, $me, 'leave', (string) $q['hsec_id'], json_encode($rec, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $linked, $v);
+        return (string) $q['hsec_id'];
+    }
     $id = 'att-leave-' . (int) $q['id'];
     $rec = ['employee' => $q['emp_id'], 'entity' => (string) ($e['entity'] ?? ''), 'type' => LF_TYPES[$q['leave_type']] ?? 'Other',
         'from' => $q['day_from'], 'to' => $q['day_to'], 'reason' => $q['reason'], 'status' => 'Approved', 'approvedBy' => implode(', ', $by),
         'half' => $q['half'] ? 'Yes' : 'No', 'days' => (float) $q['days'], 'source' => ['c' => 'attendance', 'id' => (int) $q['id']],
         'createdAt' => date('c'), 'updatedAt' => date('c')];
-    $db = hsec_db();
     $json = json_encode($rec, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     $v = (int) $db->query('SELECT COALESCE(MAX(ver), 0) + 1 FROM hsec_docs')->fetchColumn();
     hsec_put($db, $me, 'leave', $id, $json, hsec_old($db, 'leave', $id), $v);
@@ -420,4 +434,135 @@ table{width:100%;border-collapse:collapse;margin:8px 0}td,th{border:1px solid #4
         . $sig('HR', $final ? (int) $q['decided_by'] : null, $q['decided_at'], $final) . '</tr></table>
 </div></body></html>';
     exit;
+}
+
+// ---- The HSEC "Leave request" form (Time & absences) uses the same chain ----
+// hassan, 2026-12-21 (screenshot of HSEC Edit leave request: "IT STILL APPEARS LIKE THIS"): a leave request saved there
+// as Pending, for an employee whose line manager (or that manager's manager) has an ERP login, goes through line manager
+// -> head of department -> HR like the Attendance form. The record carries a read-only "chain" (who approved, when, who
+// is next); its Status can only be moved by the Approve / Reject buttons on the form (an ERP admin may still set it).
+
+// What the HSEC record shows about its approvals.
+function lf_chain_field(array $q): array
+{
+    $n = chat_names();
+    return ['no' => (int) $q['id'], 'stage' => $q['status'] === 'pending' ? ($q['stage'] ?: 'hr') : (string) $q['status'],
+        'line' => $q['line_uid'] ? (string) ($n[$q['line_uid']] ?? '') : '', 'lineUid' => (int) $q['line_uid'], 'lineAt' => (string) ($q['line_at'] ?? ''),
+        'hod' => $q['hod_uid'] ? (string) ($n[$q['hod_uid']] ?? '') : '', 'hodUid' => (int) $q['hod_uid'], 'hodAt' => (string) ($q['hod_at'] ?? ''),
+        'hrBy' => $q['status'] !== 'pending' && $q['decided_by'] ? (string) ($n[$q['decided_by']] ?? '') : '', 'hrAt' => (string) ($q['decided_at'] ?? ''),
+        'by' => (int) $q['user_id']];
+}
+
+// Bring a linked HSEC record in step with its request (after a line manager / HOD step, a rejection or a cancel).
+function lf_sync_doc(array $me, int $id, ?array $q = null, bool $cancelled = false): void
+{
+    $q = $q ?? lf_get($id);
+    if (!$q || empty($q['hsec_id'])) {
+        return;
+    }
+    $db = hsec_db();
+    $oldJson = hsec_old($db, 'leave', (string) $q['hsec_id']);
+    $rec = $oldJson === null ? null : json_decode($oldJson, true);
+    if (!is_array($rec) || empty($rec['chain'])) {
+        return;   // an approved Attendance request written as att-leave-N: lf_to_hsec owns it
+    }
+    $rec['chain'] = lf_chain_field($q);
+    if ($cancelled) {
+        $rec['chain']['stage'] = 'cancelled';
+    }
+    if ($q['status'] === 'rejected' || $cancelled) {
+        $rec['status'] = 'Rejected';
+        $rec['approvedBy'] = $cancelled ? 'Cancelled by the employee' : 'Not approved by ' . $me['name'];
+    }
+    $rec['updatedAt'] = date('c');
+    $v = (int) $db->query('SELECT COALESCE(MAX(ver), 0) + 1 FROM hsec_docs')->fetchColumn();
+    hsec_put($db, $me, 'leave', (string) $q['hsec_id'], json_encode($rec, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $oldJson, $v);
+}
+
+const LF_FROM_HSEC = ['Annual' => 'annual', 'Casual' => 'casual', 'Sick' => 'sick', 'Medical' => 'sick', 'Unpaid' => 'unpaid'];
+
+// Called by hsec_write (inside its transaction) for every save or delete of an HSEC leave record. May change $new
+// (the chain is the server's); returns why the save is refused, or null.
+function lf_hsec_write(array $me, string $id, ?array $old, ?array &$new): ?string
+{
+    $db = erp_db();
+    lf_schema($db);
+    $q = !empty($old['chain']['no']) ? lf_get((int) $old['chain']['no']) : null;
+    $pending = $q && $q['status'] === 'pending' && (string) $q['hsec_id'] === $id;
+    if ($new === null) {   // deleted: the request goes too
+        if ($pending) {
+            $db->prepare('DELETE FROM att_requests WHERE id = ?')->execute([(int) $q['id']]);
+        }
+        return null;
+    }
+    if (isset($old['chain'])) {
+        $new['chain'] = $old['chain'];   // never from the browser
+    } else {
+        unset($new['chain']);
+    }
+    if ($pending) {
+        $st = (string) ($new['status'] ?? 'Pending');
+        if ($st !== 'Pending') {
+            if (!$me['is_admin']) {
+                $stg = $q['stage'] ?: 'hr';
+                $nm = $stg === 'line' ? (string) ($new['chain']['line'] ?? '') : ($stg === 'hod' ? (string) ($new['chain']['hod'] ?? '') : '');
+                return 'This leave request is going through approval (waiting for ' . LF_STAGE[$stg] . ($nm !== '' ? ': ' . $nm : '')
+                    . '). Use the Approve or Reject button on the form; Status changes by itself.';
+            }
+            // an ERP admin decides it outright, as on the Attendance screen
+            $approve = $st === 'Approved';
+            $db->prepare('UPDATE att_requests SET status = ?, decided_by = ?, decided_at = ? WHERE id = ?')
+                ->execute([$approve ? 'approved' : 'rejected', $me['id'], erp_now(), $q['id']]);
+            $q = lf_get((int) $q['id']);
+            $new['chain'] = lf_chain_field($q);
+            if ($approve && trim((string) ($new['approvedBy'] ?? '')) === '') {
+                $new['approvedBy'] = $me['name'];
+            }
+            att_tell((int) $q['user_id'], 'Your ' . strtolower(LF_LABEL[$q['leave_type']] ?? 'leave') . ', ' . lf_span($q) . ($approve ? ', is approved.' : ', was not approved by ' . $me['name'] . '.'));
+            return null;
+        }
+        // still waiting: keep the request's dates and type in step with the record
+        $type = LF_FROM_HSEC[$new['type'] ?? ''] ?? strtolower((string) ($new['type'] ?? 'leave'));
+        $half = ($new['half'] ?? '') === 'Yes';
+        $from = (string) ($new['from'] ?? $q['day_from']);
+        $to = (string) ($new['to'] ?? $q['day_to']);
+        $db->prepare('UPDATE att_requests SET day_from = ?, day_to = ?, leave_type = ?, reason = ?, half = ?, days = ? WHERE id = ?')
+            ->execute([$from, $to, $type, (string) ($new['reason'] ?? ''), $half ? 1 : 0, lf_days($from, $to, $half), $q['id']]);
+        return null;
+    }
+    // A Pending request saved (new, an older one saved again, or one sent back to Pending after its chain ended) starts the chain.
+    if (($new['status'] ?? 'Pending') !== 'Pending' || !empty($new['source'])) {
+        return null;
+    }
+    $emps = lf_docs('employees');
+    $empId = (string) ($new['employee'] ?? '');
+    $emp = $emps[$empId] ?? null;
+    $from = (string) ($new['from'] ?? '');
+    $to = (string) ($new['to'] ?? '');
+    if (!$emp || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) || $to < $from) {
+        return null;
+    }
+    $who = lf_user_for_emp($empId);
+    $line = lf_user_for_emp((string) ($emp['manager'] ?? ''));
+    $mgr = !empty($emp['manager']) ? ($emps[$emp['manager']] ?? null) : null;
+    $hod = $mgr ? lf_user_for_emp((string) ($mgr['manager'] ?? '')) : null;
+    if ($who !== null && $line === $who) {
+        $line = null;
+    }
+    if (($who !== null && $hod === $who) || $hod === $line) {
+        $hod = null;
+    }
+    if (!$line && !$hod) {
+        return null;   // no one to approve before HR: HR sets Status on the form as before
+    }
+    $type = LF_FROM_HSEC[$new['type'] ?? ''] ?? strtolower((string) ($new['type'] ?? 'leave'));
+    $half = ($new['half'] ?? '') === 'Yes';
+    $db->prepare('INSERT INTO att_requests (user_id, type, day_from, day_to, leave_type, reason, created_at, half, days, stage, emp_id, line_uid, hod_uid, hsec_id)
+        VALUES (?, \'leave\', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        ->execute([$who ?? (int) $me['id'], $from, $to, $type, (string) ($new['reason'] ?? ''), erp_now(), $half ? 1 : 0, lf_days($from, $to, $half),
+            $line ? 'line' : 'hod', $empId, $line, $hod, $id]);
+    $rid = (int) $db->lastInsertId();
+    $new['chain'] = lf_chain_field(lf_get($rid));
+    lf_notify($rid);
+    return null;
 }
