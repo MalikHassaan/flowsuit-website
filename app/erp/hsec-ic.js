@@ -98,6 +98,19 @@
     var box = sel.closest(".f"), chg = document.getElementById("f_icCharge"), cbox = chg && chg.closest(".f");
     if (box && box.hidden !== !!mine) box.hidden = !!mine;
     if (cbox) { var on = !mine && !!sel.value; if (cbox.hidden === on) cbox.hidden = !on; }
+    // "Charge in their books to" lists only the other company's accounts (hassan, 2026-12-21, picked HSEC's own bank
+    // AKBL-535 for a JPL charge): accounts of any other company (their own entity, or a bank registered to it) are
+    // greyed out of the search list, shared accounts stay
+    if (chg && chg.dataset.fsCo !== sel.value) {
+      chg.dataset.fsCo = sel.value;
+      var regCo = {}; (Store.data.banks || []).forEach(function (bk) { if (bk.glAcc && bk.entity) regCo[bk.glAcc] = bk.entity; });
+      var byId = {}; Store.data.accounts.forEach(function (a) { byId[a.id] = a; });
+      [].forEach.call(chg.options, function (o) {
+        var a = o.value && byId[o.value], co = a ? (a.entity || regCo[a.id] || "") : "";
+        var off = !!(sel.value && co && co !== sel.value && o.value !== chg.value);
+        if (o.disabled !== off) o.disabled = off;
+      });
+    }
     var bn = F.rec.icOf && document.querySelector("#frm .banner.info");
     if (bn && bn.textContent.indexOf("voucher .") >= 0) {
       var pay = Store.data.journals.find(function (j) { return j.id === F.rec.icOf; }) || {};
