@@ -115,5 +115,8 @@ nav{position:fixed;left:0;top:0;width:220px;height:100vh;z-index:50;transform:tr
 nav::after{content:"\203A";position:absolute;right:0;top:50%;width:10px;margin-top:-22px;height:44px;display:grid;place-items:center;color:#fff;font-size:14px;opacity:.75;pointer-events:none;transition:opacity .1s ease .35s}
 nav:hover,nav:focus-within{transform:none;box-shadow:6px 0 24px #0000004d;transition-delay:0s}
 nav:hover::after,nav:focus-within::after{opacity:0;transition-delay:0s}
-#app>nav+*{margin-left:10px}
+#app>nav+*{margin-left:10px;transition:margin-left .18s ease .35s}
+/* the open menu pushes the page aside instead of covering it (hassan 2026-12-21: "it overlaps the page") */
+nav:hover,nav:focus-within{box-shadow:none}
+#app:has(>nav:hover)>nav+*,#app:has(>nav:focus-within)>nav+*{margin-left:220px;transition-delay:0s}
 }
