@@ -6,6 +6,8 @@
 // Times always come from the server clock. At the end of the day anyone still checked in gets a reminder in
 // the ERP and by e-mail (att_reminders()).
 
+require_once __DIR__ . '/leave-flow.php';
+
 const ATT_PHOTO_MAX = 3 * 1024 * 1024;
 const ATT_STATUS = [
     'present' => ['P', 'Present'], 'late' => ['L', 'Late'], 'half' => ['H', 'Half day'], 'missed' => ['M', 'Missed checkout'],
@@ -461,6 +463,10 @@ function att_page(bool $post): void
     }
     $hr = att_hr($me);
     $db = erp_db();
+    lf_schema($db);
+    if (isset($_GET['leaveform'])) {
+        lf_print($me, (int) $_GET['leaveform'], $hr);
+    }
     $tab = (string) ($_GET['tab'] ?? 'me');
     if (!in_array($tab, ['me', 'today', 'month', 'requests', 'settings'], true) || ($tab !== 'me' && $hr === '') || ($tab === 'settings' && $hr !== 'edit')) {
         $tab = 'me';
@@ -469,7 +475,17 @@ function att_page(bool $post): void
 
     if ($post) {
         $action = (string) ($_POST['action'] ?? '');
-        if ($action === 'request') {
+        if ($action === 'request' && ($_POST['type'] ?? '') === 'leave') {
+            $why = lf_submit($me, $_POST);
+            if ($why === null) {
+                erp_flash('Leave request sent for approval.');
+                erp_redirect('/erp/m/attendance');
+            }
+            $errors[] = $why;
+        } elseif ($action === 'lf-approve' || $action === 'lf-reject') {
+            erp_flash(lf_decide($me, (int) ($_POST['id'] ?? 0), $action === 'lf-approve', $hr));
+            erp_redirect('/erp/m/attendance' . (($_POST['back'] ?? '') === 'requests' ? '?tab=requests' : ''));
+        } elseif ($action === 'request') {
             $type = ($_POST['type'] ?? '') === 'leave' ? 'leave' : 'correction';
             $reason = trim(mb_substr((string) ($_POST['reason'] ?? ''), 0, 500));
             $from = (string) ($_POST[$type === 'leave' ? 'from' : 'day'] ?? '');
@@ -492,13 +508,15 @@ function att_page(bool $post): void
                 erp_redirect('/erp/m/attendance');
             }
         } elseif ($action === 'cancel') {
-            $db->prepare("DELETE FROM att_requests WHERE id = ? AND user_id = ? AND status = 'pending'")->execute([(int) ($_POST['id'] ?? 0), $me['id']]);
+            $db->prepare("DELETE FROM att_requests WHERE id = ? AND user_id = ? AND status = 'pending' AND line_at IS NULL AND hod_at IS NULL")->execute([(int) ($_POST['id'] ?? 0), $me['id']]);
             erp_flash('Request cancelled.');
             erp_redirect('/erp/m/attendance');
         } elseif (($action === 'approve' || $action === 'reject') && $hr === 'edit') {
             $st = $db->prepare("SELECT * FROM att_requests WHERE id = ? AND status = 'pending'");
             $st->execute([(int) ($_POST['id'] ?? 0)]);
-            if ($r = $st->fetch()) {
+            if (($r = $st->fetch()) && $r['type'] === 'leave') {
+                erp_flash(lf_decide($me, (int) $r['id'], $action === 'approve', $hr));   // the leave approval chain
+            } elseif ($r) {
                 $db->beginTransaction();
                 if ($action === 'approve' && $r['type'] === 'correction') {
                     $add = $db->prepare("INSERT INTO att_punches (user_id, kind, day, at, method, note, by_user) VALUES (?, ?, ?, ?, 'corrected', ?, ?)");
@@ -571,6 +589,9 @@ function att_page(bool $post): void
         $st = $db->prepare('SELECT * FROM att_requests WHERE user_id = ? ORDER BY id DESC LIMIT 20');
         $st->execute([$me['id']]);
         $data['requests'] = $st->fetchAll();
+        $data['emp'] = lf_emp_for_user($me);
+        $data['bal'] = $data['emp'] ? lf_balances($data['emp'], (int) date('Y')) : [];
+        $data['waiting'] = lf_waiting($me);
     } elseif ($tab === 'today') {
         $people = att_people($company);
         $data['people'] = $people;
