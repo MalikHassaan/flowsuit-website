@@ -55,13 +55,24 @@ function lf_docs(string $coll): array
 
 function lf_emp_for_user(array $u): ?array
 {
+    $link = (string) ($u['hsec_emp'] ?? '');
+    if ($link === '' && !empty($u['id'])) {
+        $st = erp_db()->prepare('SELECT hsec_emp FROM users WHERE id = ?');
+        $st->execute([(int) $u['id']]);
+        $link = (string) $st->fetchColumn();
+    }
+    $emps = lf_docs('employees');
+    if ($link !== '' && isset($emps[$link])) {   // linked by Employee ID under Users and access
+        return $emps[$link] + ['id' => $link];
+    }
+    $taken = lf_linked();
     $mail = strtolower(trim((string) ($u['email'] ?? '')));
     if ($mail === '') {
         return null;
     }
     $hit = null;
-    foreach (lf_docs('employees') as $id => $e) {
-        if (strtolower(trim((string) ($e['email'] ?? ''))) === $mail) {
+    foreach ($emps as $id => $e) {
+        if (!isset($taken[$id]) && strtolower(trim((string) ($e['email'] ?? ''))) === $mail) {
             $e['id'] = $id;
             if (($e['status'] ?? 'Active') !== 'Left') {
                 return $e;
@@ -72,8 +83,28 @@ function lf_emp_for_user(array $u): ?array
     return $hit;
 }
 
+ // employee id => ERP user id, for logins linked by Employee ID
+function lf_linked(): array
+{
+    static $m = null;
+    if ($m === null) {
+        $m = [];
+        try {
+            foreach (erp_db()->query("SELECT id, hsec_emp FROM users WHERE active = 1 AND hsec_emp <> ''") as $r) {
+                $m[(string) $r['hsec_emp']] = (int) $r['id'];
+            }
+        } catch (Throwable $e) {
+            $m = [];
+        }
+    }
+    return $m;
+}
+
 function lf_user_for_emp(?string $empId): ?int
 {
+    if ($empId && isset(lf_linked()[$empId])) {
+        return lf_linked()[$empId];
+    }
     $e = $empId ? (lf_docs('employees')[$empId] ?? null) : null;
     $mail = strtolower(trim((string) ($e['email'] ?? '')));
     if ($mail === '') {
@@ -237,6 +268,18 @@ function lf_submit(array $me, array $p): ?string
         VALUES (?, \'leave\', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
         ->execute([$me['id'], $from, $to, $type, $reason, erp_now(), $half ? 1 : 0, $days, $stage, $emp['id'] ?? null, $line, $hod]);
     $id = (int) $db->lastInsertId();
+    if ($emp) {
+        // also a Pending record in HSEC Leave requests at once (hassan, 2026-12-21: the notice box should show the
+        // pending approval as soon as leave is applied); HR's approval later marks this same record Approved
+        $hid = 'att-leave-' . $id;
+        $rec = ['employee' => $emp['id'], 'entity' => (string) ($emp['entity'] ?? ''), 'type' => LF_TYPES[$type], 'from' => $from, 'to' => $to,
+            'reason' => $reason, 'status' => 'Pending', 'approvedBy' => '', 'half' => $half ? 'Yes' : 'No', 'days' => $days,
+            'chain' => lf_chain_field(lf_get($id)), 'createdAt' => date('c'), 'updatedAt' => date('c')];
+        $hdb = hsec_db();
+        $v = (int) $hdb->query('SELECT COALESCE(MAX(ver), 0) + 1 FROM hsec_docs')->fetchColumn();
+        hsec_put($hdb, $me, 'leave', $hid, json_encode($rec, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), hsec_old($hdb, 'leave', $hid), $v);
+        $db->prepare('UPDATE att_requests SET hsec_id = ? WHERE id = ?')->execute([$hid, $id]);
+    }
     lf_notify($id);
     return null;
 }

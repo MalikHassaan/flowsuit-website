@@ -3,7 +3,7 @@
 // manager has an ERP login. Here the form shows who has approved and who is next, the Approve / Reject buttons for the
 // person whose turn it is, and a link to the printable leave form. Status is locked while the chain runs.
 (function () {
-  /* global F, Store, FS_BRIDGE, toast, closeForm */
+  /* global F, Store, FS_BRIDGE, toast, closeForm, mnActions, renderRail */
   var B = window.FS_BRIDGE || {}, busy = false;
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); }
   function url(p) { return String(B.api || "/erp/m/hsec/api").replace(/m\/hsec\/api$/, p); }
@@ -73,5 +73,32 @@
     + ".fs-lc td{padding:4px 6px;border-top:1px solid var(--line,#E3E6EB)}.fs-lc .ok{color:#15803d}.fs-lc .wt{color:#b45309;font-weight:600}.fs-lc .no{color:#b91c1c}"
     + ".fs-lc .bt{margin-top:8px}.fs-lc .nt{margin-top:6px;color:#64748b;font-size:12px}";
   document.head.appendChild(css);
+  // The bell / "Needs action" list (hassan, 2026-12-21: "as soon as leave is applied, a notice should come in the notice
+  // box that leave approval is pending"): leave waiting for me, and my own leave still waiting for approval.
+  var w = setInterval(function () {
+    if (typeof mnActions !== "function" || mnActions.fsLeave) return;
+    var old = mnActions;
+    mnActions = function () { // eslint-disable-line no-global-assign
+      var a = old.apply(this, arguments);
+      try {
+        var L = (Store.data && Store.data.leave) || [], mine = 0, wait = 0, plain = 0;
+        L.forEach(function (r) {
+          var c = r.chain;
+          if (c && (c.stage === "line" || c.stage === "hod" || c.stage === "hr")) {
+            if (c.by === B.erpId) mine++;
+            else if (canAct(c)) wait++;
+          } else if (!c && r.status === "Pending" && (B.erpAdmin || B.attHr === "edit")) plain++;
+        });
+        var x = [];
+        if (wait) x.push([wait, "Leave waiting for my approval", "h_time/leave"]);
+        if (plain) x.push([plain, "Leave requests pending", "h_time/leave"]);
+        if (mine) x.push([mine, "My leave: approval pending", "h_time/leave"]);
+        return x.concat(a);
+      } catch (e) { return a; }
+    };
+    mnActions.fsLeave = 1;
+    clearInterval(w);
+    try { if (typeof renderRail === "function") renderRail(); } catch (e) { /* ignore */ }
+  }, 300);
   setInterval(function () { try { draw(); } catch (x) { /* never break the page */ } }, 400);
 })();

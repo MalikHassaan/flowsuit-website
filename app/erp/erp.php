@@ -1053,7 +1053,7 @@ function erp_user_form(?int $id, bool $post): void
 {
     $me = erp_require_admin();
     $db = erp_db();
-    $target = ['id' => null, 'name' => '', 'email' => '', 'is_admin' => 0, 'active' => 1, 'access' => [], 'must_change' => 1, 'home' => '', 'hsec_ents' => '', 'hsec_mods' => '', 'hsec_jv' => '', 'hsec_title' => '', 'hsec_regions' => ''];
+    $target = ['id' => null, 'name' => '', 'email' => '', 'is_admin' => 0, 'active' => 1, 'access' => [], 'must_change' => 1, 'home' => '', 'hsec_ents' => '', 'hsec_mods' => '', 'hsec_jv' => '', 'hsec_title' => '', 'hsec_regions' => '', 'hsec_emp' => ''];
     if ($id !== null) {
         $st = $db->prepare('SELECT * FROM users WHERE id = ?');
         $st->execute([$id]);
@@ -1099,6 +1099,9 @@ function erp_user_form(?int $id, bool $post): void
         $regions = array_values(array_intersect($offices, (array) ($_POST['hsec_regions'] ?? [])));
         // Designation printed beside the name on HSEC vouchers (hassan, 2026-10-29).
         $title = mb_substr(trim((string) ($_POST['hsec_title'] ?? '')), 0, 80);
+        // The HSEC employee record of this login, by employee ID (hassan, 2026-12-21: "link it with IDs, not e-mail").
+        $hemp = (string) ($_POST['hsec_emp'] ?? '');
+        $hemp = $hemp !== '' && isset(lf_docs('employees')[$hemp]) ? $hemp : '';
         $sigUp = $_FILES['hsec_sig'] ?? null;
         $sigUp = $sigUp && $sigUp['error'] !== UPLOAD_ERR_NO_FILE ? $sigUp : null;
         $access = [];
@@ -1114,6 +1117,13 @@ function erp_user_form(?int $id, bool $post): void
         }
         if (($_POST['hsec_mod_scope'] ?? 'all') === 'some' && !$mods && !$isAdmin && isset($access['hsec'])) {
             $errors[] = 'Tick at least one HSEC menu area, or choose All menu areas.';
+        }
+        if ($hemp !== '') {
+            $st = $db->prepare('SELECT name FROM users WHERE hsec_emp = ? AND id <> ?');
+            $st->execute([$hemp, (int) $id]);
+            if (($other = $st->fetchColumn()) !== false) {
+                $errors[] = 'That employee record is already linked to the login of ' . $other . '. One employee, one login.';
+            }
         }
         if ($sigUp && !$errors) {
             try {
@@ -1159,7 +1169,7 @@ function erp_user_form(?int $id, bool $post): void
                     $db->prepare('DELETE FROM auth_tokens WHERE user_id = ?')->execute([$id]);
                 }
             }
-            $db->prepare('UPDATE users SET hsec_mods = ?, hsec_jv = ?, hsec_title = ?, hsec_regions = ? WHERE id = ?')->execute([implode(',', $mods), $jv, $title, implode(',', $regions), $id]);
+            $db->prepare('UPDATE users SET hsec_mods = ?, hsec_jv = ?, hsec_title = ?, hsec_regions = ?, hsec_emp = ? WHERE id = ?')->execute([implode(',', $mods), $jv, $title, implode(',', $regions), $hemp, $id]);
             $db->prepare('DELETE FROM access WHERE user_id = ?')->execute([$id]);
             $ins = $db->prepare('INSERT INTO access (user_id, module, level) VALUES (?, ?, ?)');
             foreach ($access as $key => $level) {
@@ -1186,7 +1196,7 @@ function erp_user_form(?int $id, bool $post): void
             }
             erp_redirect('/erp/users');
         }
-        $target = ['id' => $id, 'name' => $name, 'email' => $email, 'is_admin' => $isAdmin, 'active' => $active, 'access' => $access, 'must_change' => $mustChange, 'home' => $home, 'hsec_ents' => implode(',', $ents), 'hsec_mods' => implode(',', $mods), 'hsec_jv' => $jv, 'hsec_title' => $title, 'hsec_regions' => implode(',', $regions)];
+        $target = ['id' => $id, 'name' => $name, 'email' => $email, 'is_admin' => $isAdmin, 'active' => $active, 'access' => $access, 'must_change' => $mustChange, 'home' => $home, 'hsec_ents' => implode(',', $ents), 'hsec_mods' => implode(',', $mods), 'hsec_jv' => $jv, 'hsec_title' => $title, 'hsec_regions' => implode(',', $regions), 'hsec_emp' => $hemp];
     }
     erp_render('user-form', ['me' => $me, 'target' => $target, 'isSelf' => $isSelf, 'errors' => $errors,
         'events' => $target['id'] ? erp_user_events((int) $target['id']) : []]);
