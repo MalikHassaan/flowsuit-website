@@ -501,6 +501,7 @@ const HSEC_ADDONS = [
     'hsec-company.js',
     'hsec-brec.js',
     'hsec-brecbanks.js',
+    'hsec-brecx.js',
     'hsec-jvsort.js',
     'hsec-rvcust.js',
     'hsec-booking.js',
