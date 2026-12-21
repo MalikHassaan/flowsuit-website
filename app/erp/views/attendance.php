@@ -19,6 +19,18 @@ $where = function (array $p): string {
     return $p['site'] ? '<span class="tag tag-ok">At ' . e($p['site']) . '</span>' : '<span class="tag att-flag">Not at a known site' . ($p['site_dist'] !== null ? ' (' . number_format($p['site_dist'] / 1000, 1) . ' km away)' : '') . '</span>';
 };
 $days = $days ?? [];
+// leave: what it is, where it stands, and the form link (leave-flow.php)
+$lfWhat = fn(array $q) => e(LF_LABEL[$q['leave_type']] ?? ATT_LEAVE_TYPES[$q['leave_type']] ?? 'Leave') . ', ' . e(date('j M', strtotime($q['day_from']))) . ($q['day_to'] !== $q['day_from'] ? ' to ' . e(date('j M', strtotime($q['day_to']))) : '')
+    . ($q['half'] ? ' (half day)' : '') . ($q['days'] ? ' <span class="muted small">' . e(lf_n((float) $q['days'])) . ' day' . ((float) $q['days'] == 1 ? '' : 's') . '</span>' : '');
+$lfState = function (array $q) use ($names): string {
+    if ($q['type'] !== 'leave' || $q['status'] !== 'pending') {
+        return '<span class="att-st att-rq-' . e($q['status']) . '">' . e(ucfirst($q['status'])) . '</span>';
+    }
+    $stg = $q['stage'] ?: 'hr';
+    $who = $stg === 'line' ? ($names[$q['line_uid']] ?? '') : ($stg === 'hod' ? ($names[$q['hod_uid']] ?? '') : '');
+    return '<span class="att-st att-rq-pending">Waiting for ' . e(LF_STAGE[$stg]) . '</span>' . ($who !== '' ? '<br><span class="muted small">' . e($who) . '</span>' : '');
+};
+$lfForm = fn(array $q) => $q['type'] === 'leave' ? ' <a class="muted small" href="/erp/m/attendance?leaveform=' . (int) $q['id'] . '" target="_blank" rel="noopener">Leave form</a>' : '';
 $companies = function_exists('hsec_companies') ? hsec_companies() : [];
 $monthNav = function (string $tab) use ($month, $company): string {
     $prev = date('Y-m', strtotime($month . '-01 -1 month'));
@@ -76,6 +88,46 @@ $monthNav = function (string $tab) use ($month, $company): string {
   </div>
 </section>
 
+<?php if (!empty($waiting)): ?>
+<section class="panel">
+  <h2>Waiting for my approval</h2>
+  <div class="table-scroll">
+    <table class="data">
+      <thead><tr><th>Name</th><th>Leave</th><th>Reason</th><th>Your step</th><th></th></tr></thead>
+      <tbody>
+<?php foreach ($waiting as $q): ?>
+        <tr>
+          <td><b><?= e($names[$q['user_id']] ?? '') ?></b></td>
+          <td><?= $lfWhat($q) ?><?= $lfForm($q) ?></td>
+          <td><?= e($q['reason']) ?></td>
+          <td><?= e(LF_STAGE[$q['stage']] ?? '') ?></td>
+          <td style="white-space:nowrap"><form method="post" style="display:inline"><?= erp_csrf_field() ?><input type="hidden" name="id" value="<?= (int) $q['id'] ?>"><button class="btn" name="action" value="lf-approve" type="submit">Approve</button> <button class="btn btn-ghost" name="action" value="lf-reject" type="submit" onclick="return confirm('Reject this leave request?')">Reject</button></form></td>
+        </tr>
+<?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
+</section>
+<?php endif; ?>
+
+<section class="panel">
+  <div class="table-head"><h2>My leave balances <?= date('Y') ?></h2></div>
+<?php if (!empty($emp)): ?>
+  <div class="table-scroll">
+    <table class="data">
+      <thead><tr><th>Type</th><th class="num">Entitled</th><th class="num">Availed</th><th class="num">Waiting for approval</th><th class="num">Balance</th></tr></thead>
+      <tbody>
+<?php foreach ($bal as $t => $b): ?>
+        <tr><td><?= e(LF_LABEL[$t]) ?></td><td class="num"><?= e(lf_n($b['entitled'])) ?></td><td class="num"><?= e(lf_n($b['used'])) ?></td><td class="num"><?= $b['pending'] ? e(lf_n($b['pending'])) : '' ?></td><td class="num"><b><?= e(lf_n($b['left'])) ?></b></td></tr>
+<?php endforeach; ?>
+      </tbody>
+    </table>
+  </div>
+  <p class="muted small">Annual leave starts after one full year of service; Casual and Medical leave are in proportion from the date of joining. Line manager: <?= e(!empty($emp['manager']) ? (lf_docs('employees')[$emp['manager']]['name'] ?? '') : 'not set') ?>.</p>
+<?php else: ?>
+  <p class="muted">Your ERP e-mail does not match an employee record in HSEC ERP, so balances and the line manager can't be found. Ask HR to put your e-mail (<?= e($me['email']) ?>) on your employee record. Leave you ask for still goes to HR.</p>
+<?php endif; ?>
+</section>
 
 <section class="panel">
   <h2>Ask for leave or a correction</h2>
@@ -94,8 +146,10 @@ $monthNav = function (string $tab) use ($month, $company): string {
     <div class="att-grid" data-for="leave" hidden>
       <label>From<input type="date" name="from"></label>
       <label>To<input type="date" name="to"></label>
-      <label>Type<select name="leave_type"><?php foreach (ATT_LEAVE_TYPES as $k => $v): ?><option value="<?= e($k) ?>"><?= e($v) ?></option><?php endforeach; ?></select></label>
+      <label>Type<select name="leave_type"><?php foreach (LF_LABEL as $k => $v): ?><option value="<?= e($k) ?>"<?= ($_POST['leave_type'] ?? '') === $k ? ' selected' : '' ?>><?= e($v) ?></option><?php endforeach; ?></select></label>
+      <label class="att-half"><input type="checkbox" name="half" value="1"> Half day (one date only)</label>
     </div>
+    <p class="muted small" data-for="leave" hidden>It goes to your line manager, then their manager (head of department), then HR. Sundays and HSEC holidays are not counted.</p>
     <label>Reason<input name="reason" maxlength="500" required placeholder="For example: phone battery died at the site"></label>
     <div><button class="btn" type="submit">Send for approval</button></div>
   </form>
@@ -107,10 +161,10 @@ $monthNav = function (string $tab) use ($month, $company): string {
 <?php foreach ($requests as $q): ?>
         <tr>
           <td class="muted small"><?= e(date('j M', strtotime($q['created_at']))) ?></td>
-          <td><?= $q['type'] === 'leave' ? e(ATT_LEAVE_TYPES[$q['leave_type']] ?? 'Leave') . ', ' . e(date('j M', strtotime($q['day_from']))) . ($q['day_to'] !== $q['day_from'] ? ' to ' . e(date('j M', strtotime($q['day_to']))) : '') : 'Correction for ' . e(date('j M', strtotime($q['day_from']))) . ': ' . e(trim(($q['in_time'] ? 'in ' . $q['in_time'] : '') . ' ' . ($q['out_time'] ? 'out ' . $q['out_time'] : ''))) ?></td>
+          <td><?= $q['type'] === 'leave' ? $lfWhat($q) : 'Correction for ' . e(date('j M', strtotime($q['day_from']))) . ': ' . e(trim(($q['in_time'] ? 'in ' . $q['in_time'] : '') . ' ' . ($q['out_time'] ? 'out ' . $q['out_time'] : ''))) ?></td>
           <td><?= e($q['reason']) ?></td>
-          <td><span class="att-st att-rq-<?= e($q['status']) ?>"><?= e(ucfirst($q['status'])) ?></span></td>
-          <td><?php if ($q['status'] === 'pending'): ?><form method="post"><?= erp_csrf_field() ?><input type="hidden" name="action" value="cancel"><input type="hidden" name="id" value="<?= (int) $q['id'] ?>"><button class="linkish" type="submit">Cancel</button></form><?php endif; ?></td>
+          <td><?= $lfState($q) ?></td>
+          <td><?= $lfForm($q) ?><?php if ($q['status'] === 'pending' && !$q['line_at'] && !$q['hod_at']): ?><form method="post"><?= erp_csrf_field() ?><input type="hidden" name="action" value="cancel"><input type="hidden" name="id" value="<?= (int) $q['id'] ?>"><button class="linkish" type="submit">Cancel</button></form><?php endif; ?></td>
         </tr>
 <?php endforeach; ?>
       </tbody>
@@ -187,11 +241,11 @@ $monthNav = function (string $tab) use ($month, $company): string {
 <?php foreach ($requests as $q): ?>
         <tr>
           <td><b><?= e($names[$q['user_id']] ?? 'Removed user') ?></b></td>
-          <td><?= $q['type'] === 'leave' ? e(ATT_LEAVE_TYPES[$q['leave_type']] ?? 'Leave') . ', ' . e(date('j M', strtotime($q['day_from']))) . ($q['day_to'] !== $q['day_from'] ? ' to ' . e(date('j M', strtotime($q['day_to']))) : '') : 'Correction for ' . e(date('D j M', strtotime($q['day_from']))) . ': ' . e(trim(($q['in_time'] ? 'in ' . $q['in_time'] : '') . ' ' . ($q['out_time'] ? 'out ' . $q['out_time'] : ''))) ?></td>
+          <td><?= $q['type'] === 'leave' ? $lfWhat($q) : 'Correction for ' . e(date('D j M', strtotime($q['day_from']))) . ': ' . e(trim(($q['in_time'] ? 'in ' . $q['in_time'] : '') . ' ' . ($q['out_time'] ? 'out ' . $q['out_time'] : ''))) ?></td>
           <td><?= e($q['reason']) ?></td>
           <td class="muted small"><?= e(date('j M, g:i a', strtotime($q['created_at']))) ?></td>
-          <td><span class="att-st att-rq-<?= e($q['status']) ?>"><?= e(ucfirst($q['status'])) ?></span><?= $q['decided_by'] ? '<br><span class="muted small">by ' . e($names[$q['decided_by']] ?? '') . '</span>' : '' ?></td>
-          <td style="white-space:nowrap"><?php if ($q['status'] === 'pending' && $hr === 'edit'): ?>
+          <td><?= $lfState($q) ?><?= $q['decided_by'] ? '<br><span class="muted small">by ' . e($names[$q['decided_by']] ?? '') . '</span>' : '' ?><?= $lfForm($q) ?></td>
+          <td style="white-space:nowrap"><?php if ($q['type'] === 'leave' ? lf_can_act($me, $q, $hr) : ($q['status'] === 'pending' && $hr === 'edit')): ?>
             <form method="post" style="display:inline"><?= erp_csrf_field() ?><input type="hidden" name="id" value="<?= (int) $q['id'] ?>"><button class="btn" name="action" value="approve" type="submit">Approve</button> <button class="btn btn-ghost" name="action" value="reject" type="submit">Reject</button></form>
           <?php endif; ?></td>
         </tr>
