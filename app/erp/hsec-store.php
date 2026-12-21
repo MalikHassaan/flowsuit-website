@@ -201,7 +201,8 @@ function hsec_inject(array $me): string
 {
     $flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES;
     $cfg = ['api' => '/erp/m/hsec/api', 'csrf' => $_SESSION['csrf'], 'uid' => taj_uid($me), 'name' => $me['name'],
-        'edit' => erp_can($me, 'hsec', 'edit'), 'owner' => erp_can($me, 'hsec', 'admin'), 'erpAdmin' => (bool) $me['is_admin'], 'assets' => false];
+        'edit' => erp_can($me, 'hsec', 'edit'), 'owner' => erp_can($me, 'hsec', 'admin'), 'erpAdmin' => (bool) $me['is_admin'], 'assets' => false,
+        'erpId' => (int) $me['id'], 'attHr' => function_exists('att_hr') ? att_hr($me) : ''];
     $allowed = hsec_allowed($me);
     $full = erp_intro_due();
     return '<script>window.FS_BRIDGE=' . json_encode($cfg, $flags) . ";\n"
@@ -659,6 +660,15 @@ function hsec_write(array $me): void
             $json = json_encode($new, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $renumbered = true;
         }
+        if ($why === null && $coll === 'leave' && function_exists('lf_hsec_write')) {
+            // the leave approval chain (leave-flow.php): starts it, keeps it in step, guards its Status
+            $before = $new;
+            $why = lf_hsec_write($me, $id, $old, $new);
+            if ($new !== $before) {
+                $json = json_encode($new, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $chained = true;
+            }
+        }
         if ($why !== null) {
             $db->exec('ROLLBACK');
             taj_fail(403, 'permission_denied', $why);
@@ -677,7 +687,7 @@ function hsec_write(array $me): void
         throw $ex;
     }
     // A renumbered voucher goes back to the browser that saved it, so the maker sees the number it really has.
-    taj_json($renumbered ? ['ok' => true, 'v' => $v, 'data' => $new] : ['ok' => true, 'v' => $v]);
+    taj_json($renumbered || !empty($chained) ? ['ok' => true, 'v' => $v, 'data' => $new] : ['ok' => true, 'v' => $v]);
 }
 
 // Two makers saving at the same moment can both be given the same voucher number, because each browser numbers from
