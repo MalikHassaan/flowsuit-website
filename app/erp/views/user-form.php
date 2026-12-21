@@ -112,6 +112,17 @@
       <label class="check"><input type="radio" name="hsec_jv" value="<?= e($k) ?>" <?= $jvRole === $k ? 'checked' : '' ?>> <b><?= e($label) ?></b> <span class="muted small"><?= ['maker' => 'prepares vouchers and sends them for approval', 'senior' => 'first approval', 'gmf' => 'final approval'][$k] ?></span></label>
 <?php endforeach; ?>
     </div>
+<?php $empPick = $_POST['hsec_emp'] ?? ($target['hsec_emp'] ?? ''); $empList = lf_docs('employees');
+  uasort($empList, fn($a, $b) => strcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? ''))); ?>
+    <label>HSEC employee record (for leave and approvals)
+      <select name="hsec_emp">
+        <option value="">Not linked (matched by e-mail if the same e-mail is on an employee record)</option>
+<?php foreach ($empList as $eid => $emp): if (($emp['status'] ?? '') === 'Left' && (string) $eid !== $empPick) continue; ?>
+        <option value="<?= e((string) $eid) ?>" <?= (string) $eid === $empPick ? 'selected' : '' ?>><?= e(trim(($emp['code'] ?? '') . ' · ' . ($emp['name'] ?? ''), ' ·') . (!empty($emp['entity']) ? ' (' . $emp['entity'] . ')' : '')) ?></option>
+<?php endforeach; ?>
+      </select>
+      <small class="muted">Pick this person by Employee ID. Their leave balances, line manager and head of department come from that record.</small>
+    </label>
     <label>Designation (printed with the name on vouchers)<input type="text" name="hsec_title" maxlength="80" placeholder="e.g. Accounts Officer" value="<?= e($_POST['hsec_title'] ?? ($target['hsec_title'] ?? '')) ?>"></label>
     <div class="sig-row">
 <?php if ($hasSig): ?>

@@ -24,6 +24,10 @@ function hsec_access_schema(PDO $db): void
     if (!in_array('hsec_title', $cols, true)) {
         $db->exec("ALTER TABLE users ADD COLUMN hsec_title TEXT NOT NULL DEFAULT ''");
     }
+    // The HSEC employee record this login belongs to (employee id; empty: matched by e-mail), for leave approvals.
+    if (!in_array('hsec_emp', $cols, true)) {
+        $db->exec("ALTER TABLE users ADD COLUMN hsec_emp TEXT NOT NULL DEFAULT ''");
+    }
     // The offices a person is limited to, "JSPL|Karachi,JSPL|Lahore" (empty: every office), see hsec_region_scope().
     if (!in_array('hsec_regions', $cols, true)) {
         $db->exec("ALTER TABLE users ADD COLUMN hsec_regions TEXT NOT NULL DEFAULT ''");

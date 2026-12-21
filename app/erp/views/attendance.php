@@ -125,7 +125,7 @@ $monthNav = function (string $tab) use ($month, $company): string {
   </div>
   <p class="muted small">Annual leave starts after one full year of service; Casual and Medical leave are in proportion from the date of joining. Line manager: <?= e(!empty($emp['manager']) ? (lf_docs('employees')[$emp['manager']]['name'] ?? '') : 'not set') ?>.</p>
 <?php else: ?>
-  <p class="muted">Your ERP e-mail does not match an employee record in HSEC ERP, so balances and the line manager can't be found. Ask HR to put your e-mail (<?= e($me['email']) ?>) on your employee record. Leave you ask for still goes to HR.</p>
+  <p class="muted">Your ERP login is not linked to an employee record in HSEC ERP, so balances and the line manager can't be found. Ask the ERP admin to pick your employee record under Users and access (HSEC employee record). Leave you ask for still goes to HR.</p>
 <?php endif; ?>
 </section>
 
