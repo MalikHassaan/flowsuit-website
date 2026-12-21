@@ -103,7 +103,11 @@
     var rec = (Store.data.bankrecs || []).find(function (r) { return r.id === recId; }) || null, bk = acc.id + "|" + X.asOf;
     if (X.bal[bk] == null && rec && rec.stmtBalance != null) X.bal[bk] = String(rec.stmtBalance); // the saved one for this date
     var balTxt = X.bal[bk] == null ? "" : String(X.bal[bk]), has = balTxt.trim() !== "" && !isNaN(+balTxt.replace(/,/g, ""));
-    var stmt = has ? r2(+balTxt.replace(/,/g, "")) : 0, diff = r2(stmt - M.exp);
+    // no typing needed (hassan, 2026-12-21: "the reconciled amount should be the balance which is equal to the bank
+    // statement so dont need to enter the manual amount"): left blank, the statement balance is the one the clearing
+    // dates give; typing the statement's own figure over it is still the check that catches a wrong clearing date
+    var auto = !has; if (auto) { has = true; balTxt = String(M.exp); }
+    var stmt = r2(+balTxt.replace(/,/g, "")), diff = r2(stmt - M.exp);
     var f = X.kind || "", q = X.q || "";
     var un = M.un.filter(function (x) { return !f || x.kind === f; });
     var unTot = un.reduce(function (t, x) { return t + x.v; }, 0);
@@ -116,7 +120,7 @@
     var h = "";
     h += "<div class=\"ctls fsx-top\"><label for=\"brAcc\">Account code / bank account <select id=\"brAcc\">" + opts + "</select></label>" +
       "<label for=\"fxAsOf\">As of date <input type=\"date\" id=\"fxAsOf\" value=\"" + esc(X.asOf) + "\"></label>" +
-      "<label for=\"fxBal\">Closing balance on the bank statement <input type=\"text\" inputmode=\"decimal\" autocomplete=\"off\" id=\"fxBal\" class=\"num\" value=\"" + esc(balTxt) + "\" placeholder=\"Type it from the statement\"></label>" +
+      "<label for=\"fxBal\">Closing balance on the bank statement <input type=\"text\" inputmode=\"decimal\" autocomplete=\"off\" id=\"fxBal\" class=\"num\" value=\"" + esc(balTxt) + "\" title=\"Filled from the cleared entries. Type the statement's own figure to check it.\"></label>" +
       "<span style=\"flex:1\"></span><button type=\"button\" class=\"btn\" id=\"fxPrint\">Print / PDF</button><button type=\"button\" class=\"btn\" id=\"fxClassic\" title=\"The tick-box screen with statement import\">Classic screen</button></div>";
     h += "<div class=\"fsx-badges\"><span class=\"fsx-b " + (M.upto ? "ok" : "") + "\">Reconciled up to: <b>" + (M.upto ? esc(fd(M.upto)) : "not yet") + "</b></span>" +
       (rec ? "<span class=\"fsx-b " + (rec.status === "Reconciled" ? "ok" : "warn") + "\">" + esc(fd(X.asOf)) + ": <b>" + esc(rec.status) + "</b></span>" : "") +
@@ -127,7 +131,7 @@
       "<tr><td>Add: payments not yet presented (uncleared cheques and transfers)</td><td class=\"num\">" + num(M.unp) + "</td></tr>" +
       "<tr><td>Less: receipts not yet credited by the bank</td><td class=\"num\">(" + num(M.dit) + ")</td></tr>" +
       "<tr class=\"subtot\"><td>Balance the bank statement should show</td><td class=\"num\"><b>" + drcr(M.exp) + "</b></td></tr>" +
-      "<tr><td>Balance as per bank statement (typed above)</td><td class=\"num\">" + (has ? drcr(stmt) : "<span class=\"muted\">Type it above</span>") + "</td></tr>" +
+      "<tr><td>Balance as per bank statement" + (auto ? " (from the cleared entries)" : " (typed above)") + "</td><td class=\"num\">" + (has ? drcr(stmt) : "<span class=\"muted\">Type it above</span>") + "</td></tr>" +
       "<tr class=\"subtot\"><td>Difference</td><td class=\"num " + (has && Math.abs(diff) >= 1 ? "neg" : "") + "\">" + (has ? (Math.abs(diff) < 1 ? "0.00 (agrees)" : drcr(diff)) : "") + "</td></tr></tbody></table></div>" +
       "<p class=\"muted fsx-n\">Bank balances are shown from the company's side: Dr = money in the bank, Cr = overdraft." + (has && Math.abs(diff) >= 1 ? " A difference means something on the statement is not in the books (bank charges, profit, a returned cheque) or a clearing date is missing or wrong." : "") + "</p>" +
       "<div class=\"actions\"><label for=\"fxName\" class=\"muted\">Prepared by <input id=\"fxName\" value=\"" + esc(nm) + "\" style=\"width:180px\"></label><button type=\"button\" class=\"btn\" id=\"fxSave\">Save draft</button><button type=\"button\" class=\"btn pri\" id=\"fxDone\"" + (has && Math.abs(diff) < 1 ? "" : " disabled title=\"Type the statement balance; the difference must be 0\"") + ">Mark reconciled</button></div><p class=\"err\" id=\"fxErr\"></p></div>";
@@ -156,7 +160,7 @@
         return "<tr><td>" + esc(fd(x.cd)) + "</td><td>" + esc(fd(j.date)) + "</td><td class=\"mono\">" + esc(j.ref || "") + "</td><td>" + esc(((j.payee ? j.payee + " – " : "") + String(j.narration || "")).slice(0, 80)) + "</td><td>" + esc(j.chequeNo || "") + "</td><td class=\"num\">" + (x.v > 0 ? num(x.v) : "") + "</td><td class=\"num\">" + (x.v < 0 ? num(-x.v) : "") + "</td><td class=\"num\">" + drcr(run) + "</td><td>" + (canUndo ? "<button type=\"button\" class=\"btn sm\" data-fxun=\"" + esc(x.k) + "\">Undo</button>" : "<span class=\"muted\" title=\"" + (x.auto ? "Opening balance" : "On a completed reconciliation") + "\">" + (x.auto ? "Opening" : "Locked") + "</span>") + "</td></tr>";
       }).join("") +
       "</tbody><tfoot><tr><td colspan=\"5\">Closing balance on " + esc(fd(X.to)) + "</td><td class=\"num\">" + num(rin) + "</td><td class=\"num\">" + num(rout) + "</td><td class=\"num\">" + drcr(run) + "</td><td></td></tr></tfoot></table></div></div>";
-    V.br.fxLast = { M: M, acc: acc, X: X, stmt: stmt, has: has, diff: diff, recId: recId, rec: rec };
+    V.br.fxLast = { M: M, acc: acc, X: X, stmt: stmt, has: has, diff: diff, recId: recId, rec: rec, auto: auto };
     return "<div class=\"fsx\">" + h + "</div>";
   }
 
@@ -234,7 +238,7 @@
     var adj = L.stmt + L.M.dit - L.M.unp, diff = adj - L.M.book;
     try {
       try { localStorage.setItem("hsec-erp-name", nm); } catch (e) {}
-      await Store.save("bankrecs", { id: L.recId, entity: V.ent, account: L.acc.id, accCode: L.acc.code, stmtDate: L.X.asOf, stmtBalance: L.stmt, cleared: cleared, book: Math.round(L.M.book), diff: Math.round(diff), status: done ? "Reconciled" : "Draft", preparedBy: { name: nm, at: new Date().toISOString() }, via: "statement view" });
+      await Store.save("bankrecs", { id: L.recId, entity: V.ent, account: L.acc.id, accCode: L.acc.code, stmtDate: L.X.asOf, stmtBalance: L.stmt, cleared: cleared, book: Math.round(L.M.book), diff: Math.round(diff), status: done ? "Reconciled" : "Draft", stmtAuto: !!L.auto, preparedBy: { name: nm, at: new Date().toISOString() }, via: "statement view" });
       toast(done ? "Reconciliation completed and locked" : "Draft saved"); render();
     } catch (e) { err("Could not save. You may have view-only access" + (L.rec && L.rec.status === "Reconciled" ? ", or this date is locked" : "") + "."); }
   }
