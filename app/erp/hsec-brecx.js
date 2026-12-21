@@ -172,15 +172,17 @@
 
   async function clearKeys(keys) {
     var L = V.br && V.br.fxLast; if (!L) return;
-    var X = L.X, map = {}, bad = [];
+    var X = L.X, map = {}, noDate = 0, early = 0;
     keys.forEach(function (k) {
       var d = X.pend[k];
-      if (!okDate(d)) { bad.push(k); return; }
-      if (L.M.upto && d <= L.M.upto) { bad.push(k); return; }
+      if (!okDate(d)) { noDate++; return; }
+      if (L.M.upto && d <= L.M.upto) { early++; return; }
       map[k] = d;
     });
     if (!keys.length) { toast("Tick the rows to clear first"); return; }
-    if (bad.length) { toast(bad.length + " row" + (bad.length === 1 ? " has" : "s have") + " no clearing date" + (L.M.upto ? " or a date on or before " + fd(L.M.upto) + " (already reconciled)" : "") + ". Put the date from the bank statement first."); return; }
+    if (noDate) { toast(noDate + " row" + (noDate === 1 ? " has" : "s have") + " no clearing date. Put the date from the bank statement first."); return; }
+    // a completed reconciliation is locked: an entry it left uncleared can only clear after its date (hassan, 2026-12-21)
+    if (early) { toast("The account is reconciled and locked up to " + fd(L.M.upto) + ", and that reconciliation counted " + (early === 1 ? "this entry" : "these entries") + " as not yet on the statement. Use a clearing date after " + fd(L.M.upto) + ". If the bank really shows it on or before " + fd(L.M.upto) + ", that reconciliation was wrong: an ERP admin undoes it in the Classic screen, then clear it and mark it reconciled again."); return; }
     try { await saveClears(map, "clear " + keys.length); keys.forEach(function (k) { delete X.pend[k]; delete X.sel[k]; }); toast(keys.length + " entr" + (keys.length === 1 ? "y" : "ies") + " cleared"); render(); }
     catch (e) { toast("Could not save. You may have view-only access."); }
   }
