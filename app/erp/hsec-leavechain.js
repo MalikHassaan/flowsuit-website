@@ -3,7 +3,7 @@
 // manager has an ERP login. Here the form shows who has approved and who is next, the Approve / Reject buttons for the
 // person whose turn it is, and a link to the printable leave form. Status is locked while the chain runs.
 (function () {
-  /* global F, S, Store, FS_BRIDGE, toast, closeForm, mnActions, renderRail */
+  /* global F, S, V, Store, FS_BRIDGE, toast, closeForm, mnActions, renderRail */
   var B = window.FS_BRIDGE || {}, busy = false;
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); }
   function url(p) { return String(B.api || "/erp/m/hsec/api").replace(/m\/hsec\/api$/, p); }
@@ -132,5 +132,15 @@
     clearInterval(w);
     try { if (typeof renderRail === "function") renderRail(); } catch (e) { /* ignore */ }
   }, 300);
-  setInterval(function () { try { draw(); } catch (x) { /* never break the page */ } }, 400);
+  // "Print blank leave form" beside New leave request (hassan, 2026-12-22: a blank leave form to print)
+  function blankBtn() {
+    var b = Array.prototype.find.call(document.querySelectorAll("#main button, #main .btn"), function (x) { return /^\s*New leave request\s*$/.test(x.textContent); });
+    if (!b || (b.nextElementSibling && b.nextElementSibling.classList.contains("fs-lfb"))) return;
+    var ent = typeof V !== "undefined" && V.ent && V.ent !== "All" ? V.ent : "";
+    var a = document.createElement("a");
+    a.className = "btn fs-lfb"; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Print blank leave form";
+    a.href = url("m/attendance?leaveform=blank" + (ent ? "&co=" + encodeURIComponent(ent) : "")); a.style.marginLeft = "8px";
+    b.insertAdjacentElement("afterend", a);
+  }
+  setInterval(function () { try { draw(); blankBtn(); } catch (x) { /* never break the page */ } }, 400);
 })();
