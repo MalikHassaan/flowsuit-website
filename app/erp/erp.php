@@ -1101,7 +1101,8 @@ function erp_user_form(?int $id, bool $post): void
         $title = mb_substr(trim((string) ($_POST['hsec_title'] ?? '')), 0, 80);
         // The HSEC employee record of this login, by employee ID (hassan, 2026-12-21: "link it with IDs, not e-mail").
         $hemp = (string) ($_POST['hsec_emp'] ?? '');
-        $hemp = $hemp !== '' && isset(lf_docs('employees')[$hemp]) ? $hemp : '';
+        $hnew = preg_match('/^new:(.+)$/', $hemp, $hm) && isset(hsec_companies()[$hm[1]]) ? $hm[1] : '';   // create one
+        $hemp = $hnew === '' && $hemp !== '' && isset(lf_docs('employees')[$hemp]) ? $hemp : '';
         $sigUp = $_FILES['hsec_sig'] ?? null;
         $sigUp = $sigUp && $sigUp['error'] !== UPLOAD_ERR_NO_FILE ? $sigUp : null;
         $access = [];
@@ -1169,6 +1170,10 @@ function erp_user_form(?int $id, bool $post): void
                     $db->prepare('DELETE FROM auth_tokens WHERE user_id = ?')->execute([$id]);
                 }
             }
+            if ($hnew !== '') {
+                $madeCode = lf_next_code($hnew);
+                $hemp = lf_new_employee($me, $hnew, $name, $email);
+            }
             $db->prepare('UPDATE users SET hsec_mods = ?, hsec_jv = ?, hsec_title = ?, hsec_regions = ?, hsec_emp = ? WHERE id = ?')->execute([implode(',', $mods), $jv, $title, implode(',', $regions), $hemp, $id]);
             $db->prepare('DELETE FROM access WHERE user_id = ?')->execute([$id]);
             $ins = $db->prepare('INSERT INTO access (user_id, module, level) VALUES (?, ?, ?)');
@@ -1188,7 +1193,7 @@ function erp_user_form(?int $id, bool $post): void
                 unlink(hsec_sig_file($id));
                 erp_user_event($id, 'Signature removed', $me['name']);
             }
-            erp_flash('Saved ' . $name . '.');
+            erp_flash('Saved ' . $name . '.' . (!empty($madeCode) ? ' New HSEC employee record ' . $madeCode . ' made and linked; fill its department, line manager and joining date in HSEC › Employees.' : ''));
             if ($invite || $sendLink) {
                 $res = erp_send_password_link(['id' => $id, 'name' => $name, 'email' => $email], $invite ? 'invite' : 'reset');
                 // Shown once on the users page, so the admin can share it if the e-mail does not arrive.
