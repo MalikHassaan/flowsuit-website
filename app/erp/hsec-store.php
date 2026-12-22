@@ -90,6 +90,42 @@ function hsec_coll_scope(array $me): ?array
     return array_fill_keys($colls, true);
 }
 
+// Own records only (hassan, 2026-12-22: "user k pass sirf usi ke leave and attendance ka record show hona chahiye,
+// baqi kisi ka bhi nahi"). Leave requests and monthly attendance of other employees are never sent to, or saved by, a
+// person who is not HR: not an ERP admin, Attendance access "own" (att_hr ''), and no Payroll or Workforce reporting
+// area ticked (payroll needs everyone's unpaid leave and absences). Returns null when they see everyone, else
+// [their HSEC employee id ('' = none linked), their ERP user id].
+const HSEC_OWN_COLLS = ['leave' => true, 'attendance' => true];
+function hsec_own_scope(array $me): ?array
+{
+    static $memo = [];
+    $uid = (int) ($me['id'] ?? 0);
+    if (array_key_exists($uid, $memo)) {
+        return $memo[$uid];
+    }
+    $mods = hsec_user_mods($me);
+    if (!empty($me['is_admin']) || !function_exists('att_hr') || att_hr($me) !== ''
+        || ($mods !== null && array_intersect(['payroll', 'h_rep'], $mods))) {
+        return $memo[$uid] = null;
+    }
+    $emp = function_exists('lf_emp_for_user') ? lf_emp_for_user($me) : null;
+    return $memo[$uid] = [(string) ($emp['id'] ?? ''), $uid];
+}
+// False when this record is another employee's leave or attendance that $own may not see. A leave request waiting on
+// them as line manager or head of department stays visible, so they can open and approve it.
+function hsec_own_visible(?array $own, string $coll, ?array $data): bool
+{
+    if ($own === null || !isset(HSEC_OWN_COLLS[$coll]) || $data === null) {
+        return true;
+    }
+    if ($own[0] !== '' && (string) ($data['employee'] ?? '') === $own[0]) {
+        return true;
+    }
+    $c = $data['chain'] ?? null;
+    return $coll === 'leave' && is_array($c)
+        && ((int) ($c['lineUid'] ?? 0) === $own[1] || (int) ($c['hodUid'] ?? 0) === $own[1]);
+}
+
 function hsec_amc_ids(): array
 {
     static $ids = null;
@@ -295,13 +331,14 @@ function hsec_sync(int $since): void
     $allowed = hsec_allowed(erp_user());
     $amc = hsec_amc_scope(erp_user());
     $scope = hsec_coll_scope(erp_user());
+    $own = hsec_own_scope(erp_user());
     $docs = [];
     foreach ($st->fetchAll() as $row) {
         if ($scope !== null && !isset($scope[$row['coll']])) {
             continue;   // not needed by any area of theirs: never sent
         }
         $data = $row['data'] === null ? null : json_decode($row['data'], true);
-        if (!hsec_visible($allowed, $data) || hsec_amc_hidden($amc, $row['coll'], $data)) {
+        if (!hsec_visible($allowed, $data) || hsec_amc_hidden($amc, $row['coll'], $data) || !hsec_own_visible($own, $row['coll'], $data)) {
             // Another company's record: never sent. If it moved out of reach, the browser drops its copy.
             if ($since) {
                 $docs[] = ['path' => $row['coll'] . '/' . $row['id'], 'data' => null];
@@ -364,7 +401,8 @@ function hsec_hist(array $me): void
         }
         $doc->execute($p);
         $cur = $doc->fetchColumn();
-        if ($cur !== false && $cur !== null && (!hsec_visible($allowed, json_decode((string) $cur, true)) || hsec_amc_hidden(hsec_amc_scope($me), $p[0], json_decode((string) $cur, true)))) {
+        if ($cur !== false && $cur !== null && (!hsec_visible($allowed, json_decode((string) $cur, true)) || hsec_amc_hidden(hsec_amc_scope($me), $p[0], json_decode((string) $cur, true))
+            || !hsec_own_visible(hsec_own_scope($me), $p[0], json_decode((string) $cur, true)))) {
             continue;
         }
         $st->execute($p);
@@ -397,6 +435,10 @@ function hsec_refusal(array $me, string $coll, ?array $old, ?array $new): ?strin
     $allowed = hsec_allowed($me);
     if (!hsec_visible($allowed, $old) || !hsec_visible($allowed, $new)) {
         return 'Your access is limited to ' . implode(', ', $allowed ?? []) . '. This record belongs to another company.';
+    }
+    $own = hsec_own_scope($me);
+    if (!hsec_own_visible($own, $coll, $old) || !hsec_own_visible($own, $coll, $new)) {
+        return 'You can only see and change your own ' . ($coll === 'leave' ? 'leave requests' : 'attendance') . '.';
     }
     $reg = hsec_region_scope($me);
     if (hsec_region_hidden($reg, $coll, $old) || hsec_region_hidden($reg, $coll, $new)) {
