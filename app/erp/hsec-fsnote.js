@@ -46,9 +46,22 @@
     show(k);
   }, true);
   var css = document.createElement("style");
-  css.textContent = "#main .fs tr:has(td.nt:not(:empty)) td.nt,#main .fs tr:has(td.nt:not(:empty)) td.num{cursor:pointer}" +
-    "#main .fs tr:has(td.nt:not(:empty)) td.nt{color:var(--accent,#1F6FB8);text-decoration:underline;font-weight:600}" +
-    "#main .fs tr:has(td.nt:not(:empty)):hover td{background:color-mix(in srgb,var(--accent,#1F6FB8) 7%,transparent)}" +
+  // Rows with a note number get a class instead of a tr:has(...) rule: on a page with thousands of rows that rule made
+  // the browser restyle the whole page on every key press (typing a voucher took ~130 ms a key; 2026-12-22).
+  function markRows() {
+    var tds = document.querySelectorAll("#main .fs td.nt");
+    for (var i = 0; i < tds.length; i++) { var on = tds[i].textContent.trim() !== "", tr = tds[i].parentNode; if (tr.classList.contains("fs-ntr") !== on) tr.classList.toggle("fs-ntr", on); }
+  }
+  var due = false;
+  function soon() { if (due) return; due = true; requestAnimationFrame(function () { due = false; safe(markRows, null); }); }
+  (function hook() {
+    if (typeof render !== "function") return setTimeout(hook, 200);
+    render = (function (old) { return function () { var r = old.apply(this, arguments); soon(); return r; }; })(render); // eslint-disable-line no-global-assign
+    soon();
+  })();
+  css.textContent = "#main .fs tr.fs-ntr td.nt,#main .fs tr.fs-ntr td.num{cursor:pointer}" +
+    "#main .fs tr.fs-ntr td.nt{color:var(--accent,#1F6FB8);text-decoration:underline;font-weight:600}" +
+    "#main .fs tr.fs-ntr:hover td{background:color-mix(in srgb,var(--accent,#1F6FB8) 7%,transparent)}" +
     "#main .fnote .fnote tr td,#main .fnote tr td{cursor:auto}" +
     ".fs-noteflash{animation:fsNoteFlash 2.2s ease}@keyframes fsNoteFlash{0%,40%{box-shadow:0 0 0 3px color-mix(in srgb,var(--accent,#1F6FB8) 55%,transparent);border-radius:6px}100%{box-shadow:none}}" +
     ".fs-noteback{margin-left:10px}@media print{.fs-noteback{display:none!important}}";
