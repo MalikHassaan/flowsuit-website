@@ -148,8 +148,14 @@ $monthNav = function (string $tab) use ($month, $company): string {
       <label>To<input type="date" name="to"></label>
       <label>Type<select name="leave_type"><?php foreach (LF_LABEL as $k => $v): ?><option value="<?= e($k) ?>"<?= ($_POST['leave_type'] ?? '') === $k ? ' selected' : '' ?>><?= e($v) ?></option><?php endforeach; ?></select></label>
       <label class="att-half"><input type="checkbox" name="half" value="1"> Half day (one date only)</label>
+<?php $lfAp = lf_approvers($emp ?? null); if ($lfAp): ?>
+      <label>Send for approval to<select name="send_to">
+<?php if (isset($lfAp['line'])): ?>        <option value="line">Line manager: <?= e($lfAp['line'][1]) ?><?= isset($lfAp['hod']) ? ' (then ' . e($lfAp['hod'][1]) . ')' : '' ?></option>
+<?php endif; ?><?php if (isset($lfAp['hod'])): ?>        <option value="hod"<?= ($_POST['send_to'] ?? '') === 'hod' ? ' selected' : '' ?>>Head of department: <?= e($lfAp['hod'][1]) ?></option>
+<?php endif; ?>      </select></label>
+<?php endif; ?>
     </div>
-    <p class="muted small" data-for="leave" hidden>It goes to your line manager, then their manager (head of department), then HR. Sundays and HSEC holidays are not counted.</p>
+    <p class="muted small" data-for="leave" hidden><?= $lfAp ? 'After that it goes to HR.' : 'No line manager with an ERP login is set on your employee record, so it goes straight to HR.' ?> Sundays and HSEC holidays are not counted.</p>
     <label>Reason<input name="reason" maxlength="500" required placeholder="For example: phone battery died at the site"></label>
     <div><button class="btn" type="submit">Send for approval</button></div>
   </form>
