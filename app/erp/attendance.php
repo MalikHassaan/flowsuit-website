@@ -473,7 +473,7 @@ function att_page(bool $post): void
     $db = erp_db();
     lf_schema($db);
     if (isset($_GET['leaveform'])) {
-        lf_print($me, (int) $_GET['leaveform'], $hr);
+        lf_print($me, $_GET['leaveform'] === 'blank' ? 0 : max(1, (int) $_GET['leaveform']), $hr);
     }
     $tab = (string) ($_GET['tab'] ?? 'me');
     if (!in_array($tab, ['me', 'today', 'month', 'requests', 'settings'], true) || ($tab !== 'me' && $hr === '') || ($tab === 'settings' && $hr !== 'edit')) {

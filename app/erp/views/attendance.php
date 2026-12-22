@@ -130,7 +130,7 @@ $monthNav = function (string $tab) use ($month, $company): string {
 </section>
 
 <section class="panel">
-  <h2>Ask for leave or a correction</h2>
+  <div class="table-head"><h2>Ask for leave or a correction</h2><a class="muted small" href="/erp/m/attendance?leaveform=blank" target="_blank" rel="noopener">Print a blank leave form</a></div>
   <form method="post" class="form att-req" data-att-req>
     <?= erp_csrf_field() ?>
     <input type="hidden" name="action" value="request">

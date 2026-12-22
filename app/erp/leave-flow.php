@@ -498,8 +498,11 @@ function lf_waiting(array $me): array
 // The printable leave form. Seen by the person, their approvers and HR.
 function lf_print(array $me, int $id, string $hr): void
 {
-    $q = lf_get($id);
-    if (!$q || !((int) $q['user_id'] === (int) $me['id'] || $hr !== '' || in_array((int) $me['id'], [(int) $q['line_uid'], (int) $q['hod_uid']], true))) {
+    $blank = $id === 0;   // ?leaveform=blank: an empty form to print and fill by hand (hassan, 2026-12-22)
+    $q = $blank ? ['id' => 0, 'user_id' => 0, 'leave_type' => '', 'half' => 0, 'day_from' => '', 'day_to' => '', 'days' => 0, 'status' => 'blank',
+        'stage' => '', 'reason' => '', 'created_at' => '', 'line_uid' => 0, 'hod_uid' => 0, 'line_at' => '', 'hod_at' => '', 'decided_by' => 0,
+        'decided_at' => '', 'emp_id' => ''] : lf_get($id);
+    if (!$blank && (!$q || !((int) $q['user_id'] === (int) $me['id'] || $hr !== '' || in_array((int) $me['id'], [(int) $q['line_uid'], (int) $q['hod_uid']], true)))) {
         erp_flash('That leave form is not yours to see.');
         erp_redirect('/erp/m/attendance');
     }
@@ -508,7 +511,11 @@ function lf_print(array $me, int $id, string $hr): void
     $e = $q['emp_id'] ? ($emps[$q['emp_id']] ?? []) : [];
     $legal = lf_docs('settings')['main']['legal'] ?? [];
     $co = (string) ($legal[$e['entity'] ?? ''] ?? ($e['entity'] ?? ''));
-    $year = (int) substr($q['day_from'], 0, 4);
+    if ($blank) {
+        $ent = (string) ($_GET['co'] ?? '');
+        $co = (string) ($legal[$ent] ?? $ent);
+    }
+    $year = $blank ? (int) date('Y') : (int) substr($q['day_from'], 0, 4);
     $bal = $e ? lf_balances($e + ['id' => $q['emp_id']], $year) : [];
     $pos = !empty($e['position']) ? (lf_docs('positions')[$e['position']]['title'] ?? lf_docs('positions')[$e['position']]['name'] ?? '') : '';
     $mgrName = !empty($e['manager']) ? (string) ($emps[$e['manager']]['name'] ?? '') : '';
@@ -527,15 +534,22 @@ table{width:100%;border-collapse:collapse;margin:8px 0}td,th{border:1px solid #4
 .st{display:inline-block;padding:2px 10px;border-radius:12px;border:1px solid #888;font-size:12px}.bar{text-align:right;max-width:800px;margin:12px auto 0}.bar button{padding:7px 16px;font:inherit;cursor:pointer}
 @media print{body{background:#fff}.pg{box-shadow:none;margin:0;max-width:none;padding:0}.bar{display:none}}
 </style></head><body><div class="bar"><button onclick="window.print()">Print</button></div><div class="pg">
-<div class="doc"><span>Leave form</span><span>Request no. LV-' . (int) $q['id'] . '</span></div>
+<div class="doc"><span>Leave form</span><span>Request no. ' . ($blank ? '________' : 'LV-' . (int) $q['id']) . '</span></div>
 <div class="co">' . $h($co) . '</div><h1>LEAVE FORM</h1>
 <table><tr><td class="k">Employee ID</td><td>' . $h($e['code'] ?? '') . '</td><td class="k">Employee name</td><td>' . $h($e['name'] ?? ($names[$q['user_id']] ?? '')) . '</td></tr>
 <tr><td class="k">Department</td><td>' . $h($e['dept'] ?? '') . '</td><td class="k">Designation</td><td>' . $h($e['designation'] ?? $pos) . '</td></tr>
 <tr><td class="k">Date of joining</td><td>' . $h($fd($e['joinDate'] ?? '')) . '</td><td class="k">Line manager</td><td>' . $h($mgrName) . '</td></tr></table>
 <table><tr><th>Leave applied for</th><th>From</th><th>To</th><th class="num">No. of days</th><th>Status</th></tr>
-<tr><td>' . $h(LF_LABEL[$q['leave_type']] ?? 'Leave') . ($q['half'] ? ' (half day)' : '') . '</td><td>' . $h($fd($q['day_from'])) . '</td><td>' . $h($fd($q['day_to'])) . '</td><td class="num">' . $h(lf_n((float) $q['days'])) . '</td><td><span class="st">'
-    . $h($q['status'] === 'pending' ? 'Waiting for ' . (LF_STAGE[$q['stage'] ?: 'hr']) : ucfirst($q['status'])) . '</span></td></tr>
-<tr><td colspan="5"><b>Reason:</b> ' . $h($q['reason']) . '</td></tr></table>';
+<tr><td>' . ($blank ? implode('<br>', array_map(fn($t) => '&#9744; ' . $h($t), LF_LABEL)) . '<br>&#9744; Half day' : $h(LF_LABEL[$q['leave_type']] ?? 'Leave') . ($q['half'] ? ' (half day)' : '')) . '</td><td>' . $h($fd($q['day_from'])) . '</td><td>' . $h($fd($q['day_to'])) . '</td><td class="num">' . ($blank ? '' : $h(lf_n((float) $q['days']))) . '</td><td><span class="st">'
+    . $h($blank ? '' : ($q['status'] === 'pending' ? 'Waiting for ' . (LF_STAGE[$q['stage'] ?: 'hr']) : ucfirst($q['status']))) . '</span></td></tr>
+<tr><td colspan="5"><b>Reason:</b> ' . ($blank ? '<br><br><br>' : $h($q['reason'])) . '</td></tr></table>';
+    if ($blank) {
+        echo '<table><tr><th>Entitlement ' . $year . '</th><th class="num">Entitled</th><th class="num">Availed</th><th class="num">Balance</th></tr>';
+        foreach (LF_LABEL as $t => $l) {
+            echo $t === 'unpaid' ? '' : '<tr><td>' . $h($l) . '</td><td></td><td></td><td></td></tr>';
+        }
+        echo '</table>';
+    }
     if ($bal) {
         echo '<table><tr><th>Entitlement ' . $year . '</th><th class="num">Entitled</th><th class="num">Availed</th><th class="num">Balance</th></tr>';
         foreach ($bal as $t => $b) {
@@ -544,7 +558,7 @@ table{width:100%;border-collapse:collapse;margin:8px 0}td,th{border:1px solid #4
         echo '</table>';
     }
     echo '<p class="note"><b>Types of leave and entitlement:</b> Annual leave on completion of one year of service; Casual and Medical leave from the date of joining in proportion. Sick leave over 2 days needs a doctor\'s note. Annual leave should be requested 3 weeks in advance. Casual or sick leave applications after 2 days of availing leave are not accepted; inform the line manager and HR before taking leave. Leave taken during probation is unpaid.</p>
-<table><tr>' . '<td><div class="sl">Applicant</div><div class="sn">' . $h($names[$q['user_id']] ?? '') . '<br><small>Applied ' . $h($fd($q['created_at'])) . '</small></div><div class="ln">Signature</div></td>'
+<table><tr>' . '<td><div class="sl">Applicant</div><div class="sn">' . ($blank ? '&nbsp;' : $h($names[$q['user_id']] ?? '') . '<br><small>Applied ' . $h($fd($q['created_at'])) . '</small>') . '</div><div class="ln">Signature</div></td>'
         . $sig('Line manager', $q['line_uid'] ? (int) $q['line_uid'] : null, $q['line_at'], (bool) $q['line_at'])
         . $sig('Approver (HOD)', $q['hod_uid'] ? (int) $q['hod_uid'] : null, $q['hod_at'], (bool) $q['hod_at'])
         . $sig('HR', $final ? (int) $q['decided_by'] : null, $q['decided_at'], $final) . '</tr></table>
