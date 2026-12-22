@@ -118,7 +118,8 @@
   if ($empAuto !== false) { $empPick = (string) $empAuto; }
   uasort($empList, fn($a, $b) => strcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? ''))); ?>
     <label>HSEC employee record (for leave and approvals)
-      <select name="hsec_emp">
+      <input type="search" class="emp-find" placeholder="Search by name or Employee ID (e.g. Seema, JSPL-24)" autocomplete="off" data-emp-find>
+      <select name="hsec_emp" data-emp-pick>
         <option value="">Not linked (matched by e-mail if the same e-mail is on an employee record)</option>
 <?php foreach ($empList as $eid => $emp): if (($emp['status'] ?? '') === 'Left' && (string) $eid !== $empPick) continue; ?>
         <option value="<?= e((string) $eid) ?>" <?= (string) $eid === $empPick ? 'selected' : '' ?>><?= e(trim(($emp['code'] ?? '') . ' · ' . ($emp['name'] ?? ''), ' ·') . (!empty($emp['entity']) ? ' (' . $emp['entity'] . ')' : '')) ?></option>
@@ -132,6 +133,10 @@
 <?php if ($empAuto !== false): ?>
       <small class="muted"><b>Picked by name</b> (same name as this login). Press Save to keep it, or choose another.</small>
 <?php endif; ?>
+      <script>(function(){var f=document.querySelector('[data-emp-find]'),s=document.querySelector('[data-emp-pick]');if(!f||!s)return;
+        f.addEventListener('input',function(){var q=f.value.trim().toLowerCase(),first=null,n=0;
+          Array.prototype.forEach.call(s.options,function(o){var hit=!q||o.value===''||o.text.toLowerCase().indexOf(q)>=0;o.hidden=!hit;if(hit&&o.value!==''){n++;if(!first)first=o;}});
+          if(q&&first&&(n===1||!s.selectedOptions[0]||s.selectedOptions[0].hidden))s.value=first.value;});})();</script>
       <small class="muted">Pick this person by Employee ID. Their leave balances, line manager and head of department come from that record.</small>
     </label>
     <label>Designation (printed with the name on vouchers)<input type="text" name="hsec_title" maxlength="80" placeholder="e.g. Accounts Officer" value="<?= e($_POST['hsec_title'] ?? ($target['hsec_title'] ?? '')) ?>"></label>
