@@ -133,7 +133,7 @@
   }, 300);
   // "Print blank leave form" beside New leave request (hassan, 2026-12-22: a blank leave form to print)
   function blankBtn() {
-    var b = Array.prototype.find.call(document.querySelectorAll("#main button, #main .btn"), function (x) { return /^\s*New leave request\s*$/.test(x.textContent); });
+    var b = document.querySelector('#main [data-new="leave"]');   // the list's "New leave request" button (one lookup, not every button)
     if (!b || (b.nextElementSibling && b.nextElementSibling.classList.contains("fs-lfb"))) return;
     var ent = typeof V !== "undefined" && V.ent && V.ent !== "All" ? V.ent : "";
     var a = document.createElement("button");

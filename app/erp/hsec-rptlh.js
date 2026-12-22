@@ -275,7 +275,7 @@
     if (safe(function () { return V.mod; }, "") === "dashboard" || SKIP_TABS[tab]) return;
     var t = view.querySelector("table thead"); if (!t) return;
     // screens that already print
-    if ([].slice.call(view.querySelectorAll("button")).some(function (b) { return /print/i.test(txt(b)) || /print/i.test(b.id || ""); })) return;
+    if ([].slice.call(view.querySelectorAll("button:not(.fs-veye)")).some(function (b) { return /print/i.test(txt(b)) || /print/i.test(b.id || ""); })) return;
     var csv = view.querySelector("[data-csv]");
     var b = document.createElement("button"); b.type = "button"; b.className = "btn fs-rtp"; b.textContent = "Print report";
     if (csv) csv.insertAdjacentElement("beforebegin", b);
@@ -489,7 +489,7 @@
   var XRE = /\b(csv|excel)\b/i, XNOT = /import|template|sample|pdf/i;
   function pdfButtons() {
     var root = document.getElementById("main") || document.getElementById("view"); if (!root) return;
-    [].slice.call(root.querySelectorAll("button, a.btn")).forEach(function (b) {
+    [].slice.call(root.querySelectorAll("button:not(.fs-veye):not(.fs-rtxpdf), a.btn")).forEach(function (b) {
       if (b.classList.contains("fs-rtxpdf") || b.closest("#printLayer, .fs-rtxpdf-skip")) return;
       var t = txt(b);
       if (!XRE.test(t) || XNOT.test(t) || !/export|download|excel \(csv\)|^excel|^csv/i.test(t)) return;
@@ -516,12 +516,13 @@
     e.preventDefault(); e.stopImmediatePropagation(); exportPdf(b);
   }, true);
 
-  var busy = false;
+  var busy = false, btnDue = false;
   function start() {
     if (!document.body) return setTimeout(start, 300);
     new MutationObserver(function () {
       if (busy) return; busy = true;
-      try { safe(dress, null); safe(addButtons, null); safe(pdfButtons, null); } finally { busy = false; }
+      try { safe(dress, null); } finally { busy = false; }   // the print sheet is dressed at once (print timing)
+      if (!btnDue) { btnDue = true; requestAnimationFrame(function () { btnDue = false; safe(addButtons, null); safe(pdfButtons, null); }); }   // buttons once a frame
     }).observe(document.body, { childList: true, subtree: true });
   }
   var N = "#1f3a5f", L2 = "#e9eef5";

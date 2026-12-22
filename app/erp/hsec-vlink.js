@@ -12,12 +12,19 @@
     if (!refs || now - refsAt > 3000) { refs = new Map(); Store.data.journals.forEach(function (j) { if (j.ref) refs.set(j.ref, j); }); refsAt = now; }
     return refs;
   }
-  function mark() {
+  function ok(t) { RE.lastIndex = 0; var y = RE.test(t.nodeValue); RE.lastIndex = 0; return y && t.parentElement && !t.parentElement.closest(SKIP); }
+  // roots: null = the whole page; otherwise only what was added or changed since the last pass (2026-12-22: walking every
+  // text on a page with thousands of vouchers on each key press made typing slow)
+  function mark(roots) {
     if (typeof Store === "undefined" || !Store.data || !Store.data.journals || !Store.data.journals.length) return;
-    var M = refMap(), w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
-      acceptNode: function (t) { return RE.test(t.nodeValue) && (RE.lastIndex = 0, true) && t.parentElement && !t.parentElement.closest(SKIP) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT; } }), list = [];
-    RE.lastIndex = 0;
-    while (w.nextNode()) list.push(w.currentNode);
+    var M = refMap(), list = [];
+    (roots || [document.body]).forEach(function (r) {
+      if (!r.isConnected) return;
+      if (r.nodeType === 3) { if (ok(r)) list.push(r); return; }
+      if (r.nodeType !== 1 || (r !== document.body && r.closest(SKIP))) return;
+      var w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT, { acceptNode: function (t) { return ok(t) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT; } });
+      while (w.nextNode()) list.push(w.currentNode);
+    });
     list.forEach(function (t) {
       var s = t.nodeValue, out = [], last = 0, m, hit = false;
       RE.lastIndex = 0;
@@ -48,8 +55,18 @@
   var css = document.createElement("style");
   css.textContent = ".fs-vlink{color:var(--acc,#1F6FB8);text-decoration:underline;cursor:pointer}.fs-vlink:hover{text-decoration-thickness:2px}@media print{.fs-vlink{color:inherit;text-decoration:none}}";
   document.head.appendChild(css);
-  var queued = false;
-  function soon() { if (queued) return; queued = true; requestAnimationFrame(function () { queued = false; try { mark(); } catch (e) { console.warn(e); } }); }
-  function start() { soon(); new MutationObserver(soon).observe(document.body, { childList: true, subtree: true, characterData: true }); }
+  var queued = false, all = true, roots = [], lastN = -1;
+  function soon() { if (queued) return; queued = true; requestAnimationFrame(function () { queued = false; var n = (typeof Store !== "undefined" && Store.data && Store.data.journals || []).length; if (n !== lastN) { lastN = n; all = true; refs = null; }   // new vouchers: their numbers may already be on screen
+    var r = all ? null : roots; all = false; roots = []; try { mark(r); } catch (e) { console.warn(e); } }); }
+  function seen(recs) {
+    for (var i = 0; i < recs.length && !all; i++) {
+      var x = recs[i];
+      if (x.type === "characterData") roots.push(x.target);
+      else for (var k = 0; k < x.addedNodes.length; k++) roots.push(x.addedNodes[k]);
+      if (roots.length > 400) all = true;   // a big redraw: one pass over the page is cheaper
+    }
+    soon();
+  }
+  function start() { soon(); new MutationObserver(seen).observe(document.body, { childList: true, subtree: true, characterData: true }); }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start); else start();
 })();
