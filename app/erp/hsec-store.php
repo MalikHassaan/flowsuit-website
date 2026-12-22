@@ -202,7 +202,8 @@ function hsec_inject(array $me): string
     $flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES;
     $cfg = ['api' => '/erp/m/hsec/api', 'csrf' => $_SESSION['csrf'], 'uid' => taj_uid($me), 'name' => $me['name'],
         'edit' => erp_can($me, 'hsec', 'edit'), 'owner' => erp_can($me, 'hsec', 'admin'), 'erpAdmin' => (bool) $me['is_admin'], 'assets' => false,
-        'erpId' => (int) $me['id'], 'attHr' => function_exists('att_hr') ? att_hr($me) : ''];
+        'erpId' => (int) $me['id'], 'attHr' => function_exists('att_hr') ? att_hr($me) : '',
+        'empLogin' => function_exists('lf_login_map') ? lf_login_map() : (object) []];
     $allowed = hsec_allowed($me);
     $full = erp_intro_due();
     return '<script>window.FS_BRIDGE=' . json_encode($cfg, $flags) . ";\n"
