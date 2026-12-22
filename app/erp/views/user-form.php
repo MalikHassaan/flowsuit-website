@@ -116,7 +116,12 @@
   // not linked yet: pick the employee with the same name as this login (Save keeps it)
   $empAuto = $empPick === '' && !empty($target['id']) ? array_search((int) $target['id'], lf_name_map(), true) : false;
   if ($empAuto !== false) { $empPick = (string) $empAuto; }
-  uasort($empList, fn($a, $b) => strcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? ''))); ?>
+  // sorted by Employee ID: company, then number (HSEC-2 before HSEC-10); records without a code last (hassan, 2026-12-22)
+  uasort($empList, function ($a, $b) {
+      $ca = (string) ($a['code'] ?? ''); $cb = (string) ($b['code'] ?? '');
+      if (($ca === '') !== ($cb === '')) { return $ca === '' ? 1 : -1; }
+      return strnatcasecmp($ca, $cb) ?: strcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? ''));
+  }); ?>
     <label>HSEC employee record (for leave and approvals)
       <input type="search" class="emp-find" placeholder="Search by name or Employee ID (e.g. Seema, JSPL-24)" autocomplete="off" data-emp-find>
       <select name="hsec_emp" data-emp-pick>
