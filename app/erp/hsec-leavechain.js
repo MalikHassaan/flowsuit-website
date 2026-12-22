@@ -3,7 +3,7 @@
 // manager has an ERP login. Here the form shows who has approved and who is next, the Approve / Reject buttons for the
 // person whose turn it is, and a link to the printable leave form. Status is locked while the chain runs.
 (function () {
-  /* global F, Store, FS_BRIDGE, toast, closeForm, mnActions, renderRail */
+  /* global F, S, Store, FS_BRIDGE, toast, closeForm, mnActions, renderRail */
   var B = window.FS_BRIDGE || {}, busy = false;
   function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) { return "&#" + c.charCodeAt(0) + ";"; }); }
   function url(p) { return String(B.api || "/erp/m/hsec/api").replace(/m\/hsec\/api$/, p); }
@@ -28,18 +28,19 @@
       var ev = document.querySelector("#f_employee"), emps = Store.data.employees || [];
       var e = ev && emps.find(function (x) { return x.id === ev.value; });
       var m = e && e.manager && emps.find(function (x) { return x.id === e.manager; });
-      if (!e) return "";
+      if (!e) return "<div class='fs-lc'><b>Approval chain:</b> pick the employee to see their line manager and head of department, and who this request goes to.</div>";
       // hassan, 2026-12-22 ("it still shows the old view"): always say whether the chain will start, and if not, why
       var LG = B.empLogin || {}, off = "<div class='fs-lc'><b>Approval chain: off for " + esc(e.name) + ".</b> ", fix = " Until then HR sets Status by hand, as before.</div>";
       if (!m) return off + "Their employee record has no <b>Line manager</b>. Fill it in HSEC › Employees, then open this request and Save again." + fix;
       var h = m.manager && emps.find(function (x) { return x.id === m.manager; });
-      var lineOk = !!LG[m.id], hodOk = !!(h && LG[h.id]);
+      var lineOk = !!LG[m.id], hodOk = !!(h && LG[h.id]), to = document.querySelector("#f_sendTo");
+      if (to && to.value === "hod" && hodOk) lineOk = false;   // sent straight to the head of department
       if (!lineOk && !hodOk) return off + "The line manager <b>" + esc(m.name) + "</b>" + (h ? " and head of department <b>" + esc(h.name) + "</b> have" : " has")
         + " no ERP login linked. In Users and access, open their login and pick their record under <b>HSEC employee record</b>, then Save this request again." + fix;
       return "<div class='fs-lc'><b>Approval chain: on.</b> " + (F.rec.id ? "Save again and this request goes to " : "On Save this request goes to ")
         + (lineOk ? "<b>" + esc(m.name) + "</b> (line manager, login " + esc(LG[m.id]) + ")" : "")
         + (lineOk && hodOk ? ", then " : "") + (hodOk ? "<b>" + esc(h.name) + "</b> (head of department, login " + esc(LG[h.id]) + ")" : "")
-        + ", then HR." + (!lineOk ? " The line manager " + esc(m.name) + " has no ERP login linked, so that step is skipped." : "")
+        + ", then HR." + (!lineOk && to && to.value === "hod" && hodOk ? "" : !lineOk ? " The line manager " + esc(m.name) + " has no ERP login linked, so that step is skipped." : "")
         + (h && !hodOk ? " The head of department " + esc(h.name) + " has no ERP login linked, so that step is skipped." : "") + "</div>";
     }
     var p = c.stage === "line" || c.stage === "hod" || c.stage === "hr", ok = "<span class='ok'>Approved", wait = "<span class='wt'>Waiting</span>";
@@ -55,8 +56,30 @@
         + (B.erpAdmin && !((c.stage === "line" && c.lineUid === B.erpId) || (c.stage === "hod" && c.hodUid === B.erpId)) && c.stage !== "hr" ? " <small>As ERP admin your approval is final.</small>" : "") + "</div>" : "")
       + (p ? "<div class='nt'>Status changes by itself as each person approves.</div>" : "") + "</div>";
   }
+  // "Send for approval to" (hassan, 2026-12-22: show the line manager, and let the request go to the line manager or
+  // straight to the head of department). The server reads rec.sendTo when the chain starts.
+  function field() {
+    if (typeof S === "undefined" || !S.leave || !Array.isArray(S.leave.fields) || S.leave.fields.some(function (f) { return f.k === "sendTo"; })) return;
+    var at = S.leave.fields.findIndex(function (f) { return f.k === "employee"; });
+    S.leave.fields.splice(at < 0 ? 0 : at + 1, 0, { k: "sendTo", l: "Send for approval to", t: "select", o: [["line", "Line manager"], ["hod", "Head of department"]] });
+  }
+  function names() {
+    var to = document.querySelector("#f_sendTo"), ev = document.querySelector("#f_employee"); if (!to) return;
+    var emps = Store.data.employees || [], LG = B.empLogin || {}, c = chainOf();
+    var e = ev && emps.find(function (x) { return x.id === ev.value; }), m = e && e.manager && emps.find(function (x) { return x.id === e.manager; });
+    var h = m && m.manager && emps.find(function (x) { return x.id === m.manager; });
+    var t1 = "Line manager: " + (m ? m.name + (LG[m.id] ? "" : " (no ERP login)") : "not set"), t2 = "Head of department: " + (h ? h.name + (LG[h.id] ? "" : " (no ERP login)") : "not set");
+    if (to.options[0] && to.options[0].text !== t1) to.options[0].text = t1;
+    if (to.options[1] && to.options[1].text !== t2) to.options[1].text = t2;
+    if (to.options[1]) to.options[1].disabled = !(h && LG[h.id]);
+    if (to.options[1] && to.options[1].disabled && to.value === "hod") to.value = "line";
+    var lock = !!(c && c.no);
+    if (to.disabled !== lock) { to.disabled = lock; to.title = lock ? "Already sent for approval" : ""; }
+  }
   function draw() {
+    field();
     if (typeof F === "undefined" || !F || F.c !== "leave") return;
+    names();
     var st = document.querySelector("#f_status"); if (!st) return;
     var box = st.closest(".f"); if (!box) return;
     var c = chainOf(), p = c && (c.stage === "line" || c.stage === "hod" || c.stage === "hr");

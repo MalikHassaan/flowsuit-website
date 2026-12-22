@@ -262,6 +262,9 @@ function lf_submit(array $me, array $p): ?string
     if ($hod === (int) $me['id'] || $hod === $line) {
         $hod = null;
     }
+    if (($p['send_to'] ?? '') === 'hod' && $hod) {
+        $line = null;   // the person chose to send it straight to the head of department (hassan, 2026-12-22)
+    }
     $stage = $line ? 'line' : ($hod ? 'hod' : 'hr');
     $db = erp_db();
     $db->prepare('INSERT INTO att_requests (user_id, type, day_from, day_to, leave_type, reason, created_at, half, days, stage, emp_id, line_uid, hod_uid)
@@ -595,6 +598,9 @@ function lf_hsec_write(array $me, string $id, ?array $old, ?array &$new): ?strin
     if (($who !== null && $hod === $who) || $hod === $line) {
         $hod = null;
     }
+    if (($new['sendTo'] ?? '') === 'hod' && $hod) {
+        $line = null;   // "Send for approval to: Head of department" on the form (hassan, 2026-12-22)
+    }
     if (!$line && !$hod) {
         return null;   // no one to approve before HR: HR sets Status on the form as before
     }
@@ -634,4 +640,24 @@ function lf_login_map(): object
         $out = [];
     }
     return (object) $out;
+}
+
+// The line manager and head of department of an employee who have ERP logins: ['line' => [uid, name], 'hod' => [uid, name]].
+function lf_approvers(?array $emp): array
+{
+    $out = [];
+    if (!$emp) {
+        return $out;
+    }
+    $emps = lf_docs('employees');
+    $names = chat_names();
+    $m = !empty($emp['manager']) ? ($emps[$emp['manager']] ?? null) : null;
+    if ($m && ($u = lf_user_for_emp((string) $emp['manager']))) {
+        $out['line'] = [$u, (string) ($m['name'] ?? $names[$u] ?? '')];
+    }
+    $h = $m && !empty($m['manager']) ? ($emps[$m['manager']] ?? null) : null;
+    if ($h && ($u = lf_user_for_emp((string) $m['manager']))) {
+        $out['hod'] = [$u, (string) ($h['name'] ?? $names[$u] ?? '')];
+    }
+    return $out;
 }
