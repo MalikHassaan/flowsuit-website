@@ -113,6 +113,9 @@
 <?php endforeach; ?>
     </div>
 <?php $empPick = $_POST['hsec_emp'] ?? ($target['hsec_emp'] ?? ''); $empList = lf_docs('employees');
+  // not linked yet: pick the employee with the same name as this login (Save keeps it)
+  $empAuto = $empPick === '' && !empty($target['id']) ? array_search((int) $target['id'], lf_name_map(), true) : false;
+  if ($empAuto !== false) { $empPick = (string) $empAuto; }
   uasort($empList, fn($a, $b) => strcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? ''))); ?>
     <label>HSEC employee record (for leave and approvals)
       <select name="hsec_emp">
@@ -120,7 +123,15 @@
 <?php foreach ($empList as $eid => $emp): if (($emp['status'] ?? '') === 'Left' && (string) $eid !== $empPick) continue; ?>
         <option value="<?= e((string) $eid) ?>" <?= (string) $eid === $empPick ? 'selected' : '' ?>><?= e(trim(($emp['code'] ?? '') . ' · ' . ($emp['name'] ?? ''), ' ·') . (!empty($emp['entity']) ? ' (' . $emp['entity'] . ')' : '')) ?></option>
 <?php endforeach; ?>
+        <optgroup label="Make a new employee record">
+<?php foreach (hsec_companies() as $co => $coName): ?>
+          <option value="new:<?= e($co) ?>">New employee in <?= e($co) ?>: gets <?= e(lf_next_code($co)) ?></option>
+<?php endforeach; ?>
+        </optgroup>
       </select>
+<?php if ($empAuto !== false): ?>
+      <small class="muted"><b>Picked by name</b> (same name as this login). Press Save to keep it, or choose another.</small>
+<?php endif; ?>
       <small class="muted">Pick this person by Employee ID. Their leave balances, line manager and head of department come from that record.</small>
     </label>
     <label>Designation (printed with the name on vouchers)<input type="text" name="hsec_title" maxlength="80" placeholder="e.g. Accounts Officer" value="<?= e($_POST['hsec_title'] ?? ($target['hsec_title'] ?? '')) ?>"></label>

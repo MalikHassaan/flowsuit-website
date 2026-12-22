@@ -67,12 +67,9 @@ function lf_emp_for_user(array $u): ?array
     }
     $taken = lf_linked();
     $mail = strtolower(trim((string) ($u['email'] ?? '')));
-    if ($mail === '') {
-        return null;
-    }
     $hit = null;
     foreach ($emps as $id => $e) {
-        if (!isset($taken[$id]) && strtolower(trim((string) ($e['email'] ?? ''))) === $mail) {
+        if ($mail !== '' && !isset($taken[$id]) && strtolower(trim((string) ($e['email'] ?? ''))) === $mail) {
             $e['id'] = $id;
             if (($e['status'] ?? 'Active') !== 'Left') {
                 return $e;
@@ -80,7 +77,52 @@ function lf_emp_for_user(array $u): ?array
             $hit = $hit ?? $e;
         }
     }
+    if ($hit === null && !empty($u['id']) && ($eid = array_search((int) $u['id'], lf_name_map(), true)) !== false) {
+        return $emps[$eid] + ['id' => (string) $eid];   // same name as the login (hassan, 2026-12-22)
+    }
     return $hit;
+}
+
+// Lower case, letters and digits only, single spaces: "Malik  M. Hassan" -> "malik m hassan".
+function lf_name_key(string $s): string
+{
+    return trim(preg_replace('/\s+/', ' ', preg_replace('/[^a-z0-9 ]+/', ' ', strtolower($s))));
+}
+
+// employee id => ERP user id where the login's name is the employee's name (hassan, 2026-12-22: "it should pick it by
+// itself, the name is there when we make the ERP login"). Only one-to-one matches: a name shared by two employees or two
+// logins is left alone. Employees and logins already linked by Employee ID are skipped.
+function lf_name_map(): array
+{
+    static $m = null;
+    if ($m !== null) {
+        return $m;
+    }
+    $m = [];
+    try {
+        $linked = lf_linked();
+        $users = [];
+        foreach (erp_db()->query("SELECT id, name, hsec_emp FROM users WHERE active = 1") as $u) {
+            if ((string) $u['hsec_emp'] !== '' || in_array((int) $u['id'], $linked, true)) {
+                continue;
+            }
+            $users[lf_name_key((string) $u['name'])][] = (int) $u['id'];
+        }
+        $emps = [];
+        foreach (lf_docs('employees') as $id => $e) {
+            if (!isset($linked[$id]) && ($e['status'] ?? '') !== 'Left') {
+                $emps[lf_name_key((string) ($e['name'] ?? ''))][] = (string) $id;
+            }
+        }
+        foreach ($emps as $k => $ids) {
+            if ($k !== '' && count($ids) === 1 && count($users[$k] ?? []) === 1) {
+                $m[$ids[0]] = $users[$k][0];
+            }
+        }
+    } catch (Throwable $e) {
+        $m = [];
+    }
+    return $m;
 }
 
  // employee id => ERP user id, for logins linked by Employee ID
@@ -105,15 +147,16 @@ function lf_user_for_emp(?string $empId): ?int
     if ($empId && isset(lf_linked()[$empId])) {
         return lf_linked()[$empId];
     }
+    $byName = $empId ? (lf_name_map()[$empId] ?? null) : null;
     $e = $empId ? (lf_docs('employees')[$empId] ?? null) : null;
     $mail = strtolower(trim((string) ($e['email'] ?? '')));
     if ($mail === '') {
-        return null;
+        return $byName;
     }
     $st = erp_db()->prepare('SELECT id FROM users WHERE active = 1 AND LOWER(email) = ?');
     $st->execute([$mail]);
     $id = $st->fetchColumn();
-    return $id === false ? null : (int) $id;
+    return $id === false ? $byName : (int) $id;
 }
 
 function lf_holidays(): array
@@ -631,7 +674,7 @@ function lf_login_map(): object
         $linked = lf_linked();
         foreach (lf_docs('employees') as $id => $e) {
             $mail = strtolower(trim((string) ($e['email'] ?? '')));
-            $uid = $linked[$id] ?? ($mail !== '' ? ($byMail[$mail] ?? null) : null);
+            $uid = $linked[$id] ?? ($mail !== '' ? ($byMail[$mail] ?? null) : null) ?? (lf_name_map()[$id] ?? null);
             if ($uid !== null && isset($names[$uid])) {
                 $out[(string) $id] = $names[$uid];
             }
@@ -660,4 +703,30 @@ function lf_approvers(?array $emp): array
         $out['hod'] = [$u, (string) ($h['name'] ?? $names[$u] ?? '')];
     }
     return $out;
+}
+
+// The next employee code of a company, as the HSEC form gives it (hsec-empcode.js): HSEC-13, JPL-8.
+function lf_next_code(string $ent): string
+{
+    $p = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $ent));
+    $mx = 0;
+    foreach (lf_docs('employees') as $e) {
+        if (strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string) ($e['entity'] ?? ''))) === $p && preg_match('/(\d+)\s*$/', (string) ($e['code'] ?? ''), $m)) {
+            $mx = max($mx, (int) $m[1]);
+        }
+    }
+    return $p . '-' . ($mx + 1);
+}
+
+// A new HSEC employee record for an ERP login made under Users and access (hassan, 2026-12-22: "generate the employee
+// ID here for new ones"). Returns its id.
+function lf_new_employee(array $me, string $ent, string $name, string $email): string
+{
+    $db = hsec_db();
+    $id = 'emp-' . bin2hex(random_bytes(6));
+    $rec = ['name' => $name, 'email' => $email, 'entity' => $ent, 'code' => lf_next_code($ent), 'status' => 'Active',
+        'createdAt' => date('c'), 'updatedAt' => date('c'), 'source' => ['c' => 'users']];
+    $v = (int) $db->query('SELECT COALESCE(MAX(ver), 0) + 1 FROM hsec_docs')->fetchColumn();
+    hsec_put($db, $me, 'employees', $id, json_encode($rec, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), null, $v);
+    return $id;
 }
