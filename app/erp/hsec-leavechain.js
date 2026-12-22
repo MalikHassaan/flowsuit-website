@@ -28,10 +28,19 @@
       var ev = document.querySelector("#f_employee"), emps = Store.data.employees || [];
       var e = ev && emps.find(function (x) { return x.id === ev.value; });
       var m = e && e.manager && emps.find(function (x) { return x.id === e.manager; });
-      if (!m) return "";
+      if (!e) return "";
+      // hassan, 2026-12-22 ("it still shows the old view"): always say whether the chain will start, and if not, why
+      var LG = B.empLogin || {}, off = "<div class='fs-lc'><b>Approval chain: off for " + esc(e.name) + ".</b> ", fix = " Until then HR sets Status by hand, as before.</div>";
+      if (!m) return off + "Their employee record has no <b>Line manager</b>. Fill it in HSEC › Employees, then open this request and Save again." + fix;
       var h = m.manager && emps.find(function (x) { return x.id === m.manager; });
-      return "<div class='fs-lc'><b>Approval:</b> on Save this request goes to " + esc(m.name) + " (line manager)" + (h ? ", then " + esc(h.name) + " (head of department)" : "")
-        + ", then HR. Someone without an ERP login is skipped.</div>";
+      var lineOk = !!LG[m.id], hodOk = !!(h && LG[h.id]);
+      if (!lineOk && !hodOk) return off + "The line manager <b>" + esc(m.name) + "</b>" + (h ? " and head of department <b>" + esc(h.name) + "</b> have" : " has")
+        + " no ERP login linked. In Users and access, open their login and pick their record under <b>HSEC employee record</b>, then Save this request again." + fix;
+      return "<div class='fs-lc'><b>Approval chain: on.</b> " + (F.rec.id ? "Save again and this request goes to " : "On Save this request goes to ")
+        + (lineOk ? "<b>" + esc(m.name) + "</b> (line manager, login " + esc(LG[m.id]) + ")" : "")
+        + (lineOk && hodOk ? ", then " : "") + (hodOk ? "<b>" + esc(h.name) + "</b> (head of department, login " + esc(LG[h.id]) + ")" : "")
+        + ", then HR." + (!lineOk ? " The line manager " + esc(m.name) + " has no ERP login linked, so that step is skipped." : "")
+        + (h && !hodOk ? " The head of department " + esc(h.name) + " has no ERP login linked, so that step is skipped." : "") + "</div>";
     }
     var p = c.stage === "line" || c.stage === "hod" || c.stage === "hr", ok = "<span class='ok'>Approved", wait = "<span class='wt'>Waiting</span>";
     var lineS = !c.line ? "Skipped" : c.lineAt ? ok + " " + esc(fd(c.lineAt)) + "</span>" : c.stage === "line" ? wait : p ? "" : "—";

@@ -609,3 +609,29 @@ function lf_hsec_write(array $me, string $id, ?array $old, ?array &$new): ?strin
     lf_notify($rid);
     return null;
 }
+
+// HSEC employee id => name of the ERP login it belongs to (linked by Employee ID, else same e-mail), so the leave form
+// can say why an approval chain will or will not start.
+function lf_login_map(): object
+{
+    $out = [];
+    try {
+        $byMail = [];
+        $names = [];
+        foreach (erp_db()->query('SELECT id, name, email FROM users WHERE active = 1') as $u) {
+            $byMail[strtolower(trim((string) $u['email']))] = (int) $u['id'];
+            $names[(int) $u['id']] = (string) $u['name'];
+        }
+        $linked = lf_linked();
+        foreach (lf_docs('employees') as $id => $e) {
+            $mail = strtolower(trim((string) ($e['email'] ?? '')));
+            $uid = $linked[$id] ?? ($mail !== '' ? ($byMail[$mail] ?? null) : null);
+            if ($uid !== null && isset($names[$uid])) {
+                $out[(string) $id] = $names[$uid];
+            }
+        }
+    } catch (Throwable $e) {
+        $out = [];
+    }
+    return (object) $out;
+}
