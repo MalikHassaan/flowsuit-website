@@ -86,7 +86,9 @@ function lf_emp_for_user(array $u): ?array
 // Lower case, letters and digits only, single spaces: "Malik  M. Hassan" -> "malik m hassan".
 function lf_name_key(string $s): string
 {
-    return trim(preg_replace('/\s+/', ' ', preg_replace('/[^a-z0-9 ]+/', ' ', strtolower($s))));
+    $k = ' ' . trim(preg_replace('/\s+/', ' ', preg_replace('/[^a-z0-9 ]+/', ' ', strtolower($s)))) . ' ';
+    $k = preg_replace('/ (engr|eng|mr|mrs|ms|miss|dr|sir) /', ' ', $k);   // titles: "Engr. Hamza Ahmad" = "Hamza Ahmad"
+    return trim($k);
 }
 
 // employee id => ERP user id where the login's name is the employee's name (hassan, 2026-12-22: "it should pick it by
@@ -101,22 +103,47 @@ function lf_name_map(): array
     $m = [];
     try {
         $linked = lf_linked();
-        $users = [];
-        foreach (erp_db()->query("SELECT id, name, hsec_emp FROM users WHERE active = 1") as $u) {
+        $emps = [];
+        foreach (lf_docs('employees') as $id => $e) {
+            if (!isset($linked[$id]) && ($e['status'] ?? '') !== 'Left' && ($k = lf_name_key((string) ($e['name'] ?? ''))) !== '') {
+                $emps[(string) $id] = $k;
+            }
+        }
+        // 2026-12-22 (login "SEEMA", employee "Seema Rahim" was not picked): besides the same name, a login name that is
+        // the employee's first name(s), or an e-mail like seema.rahim@..., counts when it fits exactly one employee.
+        $find = function (string $key, bool $loose) use ($emps): array {
+            if ($key === '') {
+                return [];
+            }
+            $hit = array_keys($emps, $key, true);
+            if ($hit || !$loose || strlen($key) < 3) {
+                return $hit;
+            }
+            $words = explode(' ', $key);
+            return array_keys(array_filter($emps, function ($k) use ($words) {
+                return !array_diff($words, explode(' ', $k));   // every word of the login name is in the employee name
+            }));
+        };
+        $claims = [];
+        foreach (erp_db()->query("SELECT id, name, email, hsec_emp FROM users WHERE active = 1") as $u) {
             if ((string) $u['hsec_emp'] !== '' || in_array((int) $u['id'], $linked, true)) {
                 continue;
             }
-            $users[lf_name_key((string) $u['name'])][] = (int) $u['id'];
-        }
-        $emps = [];
-        foreach (lf_docs('employees') as $id => $e) {
-            if (!isset($linked[$id]) && ($e['status'] ?? '') !== 'Left') {
-                $emps[lf_name_key((string) ($e['name'] ?? ''))][] = (string) $id;
+            $mailKey = lf_name_key(str_replace(['.', '_', '-'], ' ', preg_replace('/\d+/', '', strstr((string) $u['email'], '@', true) ?: '')));
+            foreach ([[lf_name_key((string) $u['name']), false], [$mailKey, false], [lf_name_key((string) $u['name']), true]] as [$key, $loose]) {
+                $c = $find($key, $loose);
+                if (count($c) === 1) {
+                    $claims[$c[0]][] = (int) $u['id'];
+                    break;
+                }
+                if (count($c) > 1) {
+                    break;   // the same name twice: leave it to the admin
+                }
             }
         }
-        foreach ($emps as $k => $ids) {
-            if ($k !== '' && count($ids) === 1 && count($users[$k] ?? []) === 1) {
-                $m[$ids[0]] = $users[$k][0];
+        foreach ($claims as $eid => $uids) {
+            if (count(array_unique($uids)) === 1) {
+                $m[(string) $eid] = $uids[0];
             }
         }
     } catch (Throwable $e) {
