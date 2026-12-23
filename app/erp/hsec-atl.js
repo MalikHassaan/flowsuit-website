@@ -205,23 +205,55 @@
 
   function qPh(t) { return t === "cnic" ? "35202-1234567-1" : t === "strn" ? "17-00-1234-567-89" : "1234567-8"; }
   function qMax(t) { return t === "cnic" ? 15 : t === "strn" ? 17 : 9; }
-  // STRN (hassan, 2026-12-23): FBR's sales tax list, plus any HSEC supplier saved with that STRN and its income tax status.
-  function findStrn(q, out) {
-    var d = q.replace(/\D+/g, "").replace(/^0+/, "");
-    if (d.length < 6 || d.length > 13) { out.innerHTML = "<span style=\"color:#c8202f\">An STRN has 13 digits (17-00-1234-567-89); a newer one is the NTN or CNIC itself.</span>"; return; }
-    var mine = ((typeof Store !== "undefined" && Store.data && Store.data.vendors) || []).filter(function (v) { return v.strn && String(v.strn).replace(/\D+/g, "").replace(/^0+/, "") === d; });
-    var sup = mine.length ? "<div style=\"margin-top:4px\">" + mine.map(function (v) {
-      return "<div>Supplier: <b>" + esc(v.name || "") + "</b> (" + esc(v.entity || "") + ")" + (v.ntn ? " · NTN / CNIC " + esc(v.ntn) : " · no NTN saved") +
+  // Whatever is searched (NTN, CNIC or STRN), the answer also shows the other numbers known for that taxpayer
+  // (hassan, 2026-12-23: "NTN should also be shown"): from FBR's sales tax list (its rows carry NTN and CNIC) and from
+  // HSEC suppliers saved with that number, with their income tax filer status.
+  function digits(v) { return String(v || "").replace(/\D+/g, "").replace(/^0+/, ""); }
+  function sameNo(a, b) { a = digits(a); b = digits(b); if (!a || !b) return false; if (a.length <= 8 && b.length <= 8) return a.slice(0, 7) === b.slice(0, 7); return a === b; }
+  function supMatch(nos) {
+    return ((typeof Store !== "undefined" && Store.data && Store.data.vendors) || []).filter(function (v) {
+      return nos.some(function (n) { return sameNo(v.ntn, n) || sameNo(v.cnic, n) || sameNo(v.strn, n); });
+    });
+  }
+  function numsLine(ntn, cnic, strn) {
+    var p = [];
+    p.push("NTN: <b>" + (ntn ? esc(ntn) : "<span class=\"muted\">not known</span>") + "</b>");
+    if (cnic) p.push("CNIC: " + esc(cnic));
+    if (strn) p.push("STRN: " + esc(strn));
+    return "<div style=\"margin-top:4px\">" + p.join(" · ") + "</div>";
+  }
+  function supLines(mine, t) {
+    if (!mine.length) return "<div class=\"muted\" style=\"margin-top:4px\">No HSEC supplier is saved with this " + (t === "strn" ? "STRN" : t === "cnic" ? "CNIC" : "NTN") + ".</div>";
+    return "<div style=\"margin-top:4px\">" + mine.map(function (v) {
+      return "<div>Supplier: <b>" + esc(v.name || "") + "</b> (" + esc(v.entity || "") + ")" + (v.ntn ? " · NTN / CNIC " + esc(v.ntn) : " · no NTN saved") + (v.strn ? " · STRN " + esc(v.strn) : "") +
         " · Income tax ATL: " + (v.filer === "Yes" ? "<b style=\"color:#0f997b\">Filer</b>" : v.filer === "No" ? "<b style=\"color:#c8202f\">Non-filer</b>" : "not checked") +
         (canEdit() ? " <button class=\"btn sm\" data-fsatledit=\"" + esc(v.id) + "\">Edit</button>" : "") + "</div>";
-    }).join("") + "</div>" : "<div class=\"muted\" style=\"margin-top:4px\">No HSEC supplier is saved with this STRN.</div>";
-    out.textContent = "Searching…";
-    stLookup(q).then(function (j) {
-      var fb = !j || j.error ? "<span style=\"color:#c8202f\">" + esc((j && j.error) || "Could not check.") + "</span>"
-        : j.found ? "<b>" + esc(nameOf(j.name) || "(no name on FBR's list)") + "</b> · <span style=\"color:#0f997b;font-weight:600\">Active on the sales tax ATL</span> <span class=\"muted\">(list of " + esc(j.listAt || "?") + ")</span>"
-        : "<span style=\"color:#c8202f;font-weight:600\">Not found on the sales tax ATL by this number</span> <span class=\"muted\">(list of " + esc(j.listAt || "?") + "). FBR's list has no STRN column, so an old 13-digit STRN is found only through the supplier's NTN / CNIC.</span>";
-      out.innerHTML = fb + sup;
+    }).join("") + "</div>";
+  }
+  function stLine(j) {
+    if (!j || j.error) return "<div class=\"muted\" style=\"margin-top:4px\">Sales tax list: " + esc((j && j.error) || "could not check.") + "</div>";
+    return "<div style=\"margin-top:4px\">Sales tax ATL: " + (j.found ? "<b style=\"color:#0f997b\">Active</b>" + (j.name ? " · " + esc(nameOf(j.name)) : "") : "<b style=\"color:#c8202f\">not found by this number</b>") + " <span class=\"muted\">(list of " + esc(j.listAt || "?") + ")</span></div>";
+  }
+  function answer(q, t, out, first) {
+    stLookup(q).then(function (sj) {
+      var ok = sj && !sj.error && sj.found;
+      var ntn = t === "ntn" ? q : ok && sj.ntn ? sj.ntn : "", cnic = t === "cnic" ? q : ok && sj.cnic && digits(sj.cnic).length === 13 ? sj.cnic : "", strn = t === "strn" ? q : ok && sj.strn ? sj.strn : "";
+      var mine = supMatch([q, ntn, cnic].filter(Boolean));
+      if (!ntn) { var sv = mine.find(function (v) { var d = digits(v.ntn); return d.length === 7 || d.length === 8; }); if (sv) ntn = sv.ntn; }
+      if (!cnic) { var sc = mine.find(function (v) { return digits(v.ntn).length === 13; }); if (sc) cnic = sc.ntn; }
+      if (!strn) { var ss = mine.find(function (v) { return v.strn; }); if (ss) strn = ss.strn; }
+      var head = t === "strn" ? (!sj || sj.error ? "<span style=\"color:#c8202f\">" + esc((sj && sj.error) || "Could not check.") + "</span>"
+        : sj.found ? "<b>" + esc(nameOf(sj.name) || "(no name on FBR's list)") + "</b> · <span style=\"color:#0f997b;font-weight:600\">Active on the sales tax ATL</span> <span class=\"muted\">(list of " + esc(sj.listAt || "?") + ")</span>"
+        : "<span style=\"color:#c8202f;font-weight:600\">Not found on the sales tax ATL by this number</span> <span class=\"muted\">(list of " + esc(sj.listAt || "?") + "). FBR's list has no STRN column, so an old 13-digit STRN is found only through the supplier's NTN / CNIC.</span>") : first;
+      out.innerHTML = head + numsLine(ntn, cnic, strn) + (t === "strn" ? "" : stLine(sj)) + supLines(mine, t) +
+        (!ntn && t !== "ntn" ? "<div class=\"muted\" style=\"font-size:12px;margin-top:4px\">FBR's income tax list has no separate NTN for a CNIC (a sole proprietor's NTN is often the CNIC itself); the NTN shows when the person is on the sales tax list or saved on a supplier.</div>" : "");
     });
+  }
+  function findStrn(q, out) {
+    var d = digits(q);
+    if (d.length < 6 || d.length > 13) { out.innerHTML = "<span style=\"color:#c8202f\">An STRN has 13 digits (17-00-1234-567-89); a newer one is the NTN or CNIC itself.</span>"; return; }
+    out.textContent = "Searching…";
+    answer(q, "strn", out, "");
   }
   function find() {
     var q = document.getElementById("fsAtlQ"), out = document.getElementById("fsAtlAns");
@@ -230,7 +262,8 @@
     var d = q.value.replace(/\D+/g, "");
     if (qt === "cnic" ? d.length !== 13 : d.length !== 7 && d.length !== 8) { out.innerHTML = "<span style=\"color:#c8202f\">" + (qt === "cnic" ? "A CNIC has 13 digits." : "An NTN has 7 digits, or 8 with the check digit.") + "</span>"; return; }
     out.textContent = "Searching…";
-    lookup(q.value.trim()).then(function (j) { out.innerHTML = said(j); });
+    var qv = q.value.trim();
+    lookup(qv).then(function (j) { out.innerHTML = said(j); answer(qv, qt, out, said(j)); });
   }
   document.addEventListener("input", function (e) {
     if (e.target && e.target.id === "fsAtlQ") { e.target.value = qt === "strn" ? strnDash(e.target.value) : dash(e.target.value, qt); return; }
