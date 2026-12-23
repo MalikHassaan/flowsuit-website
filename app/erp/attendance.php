@@ -28,6 +28,10 @@ function att_schema(PDO $db): void
         in_time TEXT, out_time TEXT, leave_type TEXT, reason TEXT NOT NULL, status TEXT NOT NULL DEFAULT \'pending\',
         decided_by INTEGER, decided_at TEXT, created_at TEXT NOT NULL)');
     $db->exec('CREATE TABLE IF NOT EXISTS att_sent (user_id INTEGER NOT NULL, day TEXT NOT NULL, kind TEXT NOT NULL, PRIMARY KEY (user_id, day, kind))');
+    // The device each check-in came from (hassan, 2026-12-23: trace from where and from which device they logged in).
+    if (!in_array('device', array_column($db->query('PRAGMA table_info(att_punches)')->fetchAll(), 'name'), true)) {
+        $db->exec('ALTER TABLE att_punches ADD COLUMN device TEXT');
+    }
     // When the person last did something in the ERP (sign-out and the 10-minute timeout keep the last real activity).
     if (!in_array('last_seen', array_column($db->query('PRAGMA table_info(users)')->fetchAll(), 'name'), true)) {
         $db->exec('ALTER TABLE users ADD COLUMN last_seen TEXT');
@@ -189,6 +193,32 @@ function att_punches_today(int $uid): array
     return $st->fetchAll();
 }
 
+// "Windows · Chrome 131 · 1920×1080" from the browser's own description plus the screen size the page sends.
+function att_device(): string
+{
+    $ua = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
+    $os = 'Unknown system';
+    foreach ([['/iPhone/', 'iPhone'], ['/iPad/', 'iPad'], ['/Android ([\d.]+)/', 'Android %s'], ['/Android/', 'Android'],
+        ['/Windows NT 10/', 'Windows 10/11'], ['/Windows NT 6\.1/', 'Windows 7'], ['/Windows/', 'Windows'], ['/Mac OS X/', 'Mac'],
+        ['/CrOS/', 'Chromebook'], ['/Linux/', 'Linux']] as [$re, $name]) {
+        if (preg_match($re, $ua, $m)) {
+            $os = isset($m[1]) ? sprintf($name, $m[1]) : $name;
+            break;
+        }
+    }
+    $br = 'Unknown browser';
+    foreach ([['/Edg\/(\d+)/', 'Edge'], ['/OPR\/(\d+)/', 'Opera'], ['/SamsungBrowser\/(\d+)/', 'Samsung Internet'], ['/Firefox\/(\d+)/', 'Firefox'],
+        ['/CriOS\/(\d+)/', 'Chrome'], ['/Chrome\/(\d+)/', 'Chrome'], ['/Version\/(\d+).*Safari/', 'Safari']] as [$re, $name]) {
+        if (preg_match($re, $ua, $m)) {
+            $br = $name . ' ' . $m[1];
+            break;
+        }
+    }
+    $mob = preg_match('/Mobile|iPhone|Android/', $ua) ? 'phone' : 'computer';
+    $scr = preg_match('/^\d{3,5}x\d{3,5}$/', (string) ($_POST['screen'] ?? '')) ? ' · ' . str_replace('x', '×', $_POST['screen']) : '';
+    return mb_substr($os . ' · ' . $br . ' · ' . $mob . $scr, 0, 120);
+}
+
 function att_workday(string $day): bool
 {
     $c = att_cfg();
@@ -201,9 +231,10 @@ function att_inject(array $me, string $system = 'erp'): string
         return '';
     }
     $flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_SLASHES;
-    // gate: nobody uses the ERP on a working day until they have checked in (hassan, 2026-10-25).
+    // gate (2026-10-25) turned off 2026-12-23 at hassan's request: the first sign-in of the day is recorded instead, with
+    // location (when shared), IP address and device, without blocking the screen.
     $cfg = ['api' => '/erp/attendance/api', 'csrf' => $_SESSION['csrf'], 'page' => '/erp/m/attendance',
-        'name' => (string) strtok($me['name'], ' '), 'admin' => (bool) $me['is_admin'], 'gate' => true, 'geo' => att_geo()];
+        'name' => (string) strtok($me['name'], ' '), 'admin' => (bool) $me['is_admin'], 'gate' => false, 'geo' => att_geo()];
     return '<style>' . file_get_contents(__DIR__ . '/att.css') . '</style><script>window.FS_ATT=' . json_encode($cfg, $flags) . ";\n"
         . file_get_contents(__DIR__ . '/att.js') . '</script>';
 }
@@ -293,7 +324,11 @@ function att_api(string $sub): void
         if (!$geo) {
             $lat = $lng = $acc = null;
         }
-        if ($geo && !$office && ($lat === null || $lng === null)) {
+        $auto = ($_POST['auto'] ?? '') === '1';
+        // The first sign-in of the day is always recorded (hassan, 2026-12-23): without the location when the browser
+        // does not share it, so the time, IP address and device are still kept. A check-in pressed by hand still needs it.
+        $noLoc = $geo && !$office && ($lat === null || $lng === null);
+        if ($noLoc && !$auto) {
             chat_json(['error' => 'You are not on the office internet, so your location is needed. Allow location for this site and try again.'], 400);
         }
         $site = null;
@@ -308,9 +343,9 @@ function att_api(string $sub): void
             }
             $dist = $dist === null ? null : max(0, $dist);
         }
-        $auto = ($_POST['auto'] ?? '') === '1';
-        $db->prepare('INSERT INTO att_punches (user_id, kind, day, at, method, ip, lat, lng, acc, site, site_dist, photo, note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            ->execute([$uid, $kind, date('Y-m-d'), erp_now(), $office ? 'office' : ($geo ? 'remote' : 'nogeo'), erp_ip(), $lat, $lng, $acc, $site, $dist, $photo, $auto ? 'Checked in on opening the ERP' : null]);
+        $db->prepare('INSERT INTO att_punches (user_id, kind, day, at, method, ip, lat, lng, acc, site, site_dist, photo, note, device) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$uid, $kind, date('Y-m-d'), erp_now(), $office ? 'office' : ($noLoc ? 'noloc' : ($geo ? 'remote' : 'nogeo')), erp_ip(), $lat, $lng, $acc, $site, $dist, $photo,
+                $auto ? 'Checked in on signing in' . ($noLoc ? ' (location not shared)' : '') : null, att_device()]);
         if ($kind === 'in' && !$p) {
             att_tell($uid, att_first_in_message($office, $site));
         }
