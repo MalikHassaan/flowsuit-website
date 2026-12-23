@@ -83,8 +83,9 @@ function atl_st_read(string $file): array
     $db = new PDO('sqlite:' . $newf);
     $db->exec('PRAGMA journal_mode = OFF');
     $db->exec('PRAGMA synchronous = OFF');
-    $db->exec('CREATE TABLE s (k INTEGER PRIMARY KEY, n TEXT, strn TEXT)');
-    $ins = $db->prepare('INSERT OR IGNORE INTO s (k, n, strn) VALUES (?, ?, ?)');
+    // ntn / cnic: the row's own numbers, so a search by one shows the other (hassan, 2026-12-23: "NTN should also be shown")
+    $db->exec('CREATE TABLE s (k INTEGER PRIMARY KEY, n TEXT, strn TEXT, ntn TEXT, cnic TEXT)');
+    $ins = $db->prepare('INSERT OR IGNORE INTO s (k, n, strn, ntn, cnic) VALUES (?, ?, ?, ?, ?)');
     $cols = null;
     $head = '';
     $rows = 0;
@@ -126,6 +127,8 @@ function atl_st_read(string $file): array
         }
         $strn = $cols['s'] >= 0 ? atl_st_key((string) ($vals[$cols['s']] ?? '')) : '';
         $keys = [];
+        $ntnTxt = $cols['ntn'] >= 0 ? mb_substr(trim((string) ($vals[$cols['ntn']] ?? '')), 0, 20) : '';
+        $cnicTxt = $cols['cnic'] >= 0 ? mb_substr(trim((string) ($vals[$cols['cnic']] ?? '')), 0, 20) : '';
         if ($cols['ntn'] >= 0 && ($k = atl_key((string) ($vals[$cols['ntn']] ?? ''))) !== '') {
             $keys[] = $k;
         }
@@ -139,7 +142,7 @@ function atl_st_read(string $file): array
             return;
         }
         foreach (array_unique($keys) as $k) {
-            $ins->execute([(int) $k, $name, $strn]);
+            $ins->execute([(int) $k, $name, $strn, $ntnTxt, $cnicTxt]);
         }
         if (++$rows % 50000 === 0) {
             $db->commit();
@@ -165,7 +168,7 @@ function atl_st_read(string $file): array
 // Looks up an NTN, CNIC or STRN on the sales tax list.
 function atl_st_find(string $q): array
 {
-    static $db = null;
+    static $db = null, $wide = false;
     $f = atl_dir() . '/lookup-st.sqlite';
     if (!is_file($f)) {
         return ['error' => 'The sales tax list is read the next time the laptop sends the FBR lists.'];
@@ -177,17 +180,18 @@ function atl_st_find(string $q): array
             $db = null;
             return ['error' => 'The sales tax list is read again the next time the laptop sends the FBR lists.'];
         }
+        $wide = in_array('ntn', $cs, true);   // lists read from 2026-12-23 also keep each row's NTN and CNIC
     }
     $out = ['listAt' => atl_st_status()['at'] ?? null];
     $tries = array_values(array_unique(array_filter([atl_key($q), atl_st_key($q)])));
     if (!$tries) {
         return $out + ['error' => 'Type an NTN, CNIC or STRN.'];
     }
-    $r = $db->prepare('SELECT n, strn FROM s WHERE k = ?');
+    $r = $db->prepare('SELECT n, strn' . ($wide ? ', ntn, cnic' : '') . ' FROM s WHERE k = ?');
     foreach ($tries as $k) {
         $r->execute([(int) $k]);
         if ($row = $r->fetch(PDO::FETCH_NUM)) {
-            return $out + ['found' => true, 'name' => (string) $row[0], 'strn' => (string) $row[1]];
+            return $out + ['found' => true, 'name' => (string) $row[0], 'strn' => (string) $row[1], 'ntn' => (string) ($row[2] ?? ''), 'cnic' => (string) ($row[3] ?? '')];
         }
     }
     return $out + ['found' => false];
