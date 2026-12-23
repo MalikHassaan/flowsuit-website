@@ -290,6 +290,8 @@ function hsec_wording(string $html): string
         '<th>Entity</th>' => '<th>Company</th>',
         // Users and access calls the person who prepares a voucher the Maker.
         '"Prepared by (Accounts officer)"' => '"Prepared by (Maker)"',
+        // The HR menu group (hassan, 2026-12-23: "change the name as Human Resource").
+        '"My workforce"' => '"Human Resources"',
     ]);
 }
 
