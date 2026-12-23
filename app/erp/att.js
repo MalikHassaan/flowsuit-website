@@ -73,7 +73,7 @@
   function openCard(note) {
     if (gateEl) { err(note); return; }   // while the check-in screen is up, messages go there
     var rows = S.punches.map(function (x) {
-      return "<li><b>" + (x.kind === "in" ? "In" : "Out") + " " + esc(x.at) + "</b> " + (x.method === "office" ? "Office" : x.method === "corrected" ? "Corrected" : x.method === "auto" ? "Auto: last active in the ERP" : x.method === "nogeo" ? "Location off" : x.site ? "At " + esc(x.site) : "Not at a known site") + "</li>";
+      return "<li><b>" + (x.kind === "in" ? "In" : "Out") + " " + esc(x.at) + "</b> " + (x.method === "office" ? "Office" : x.method === "corrected" ? "Corrected" : x.method === "auto" ? "Auto: last active in the ERP" : x.method === "nogeo" ? "Location off" : x.method === "noloc" ? "Location not shared" : x.site ? "At " + esc(x.site) : "Not at a known site") + "</li>";
     }).join("");
     var doing = S.state === "in" ? "out" : "in";
     card.innerHTML = '<header><b>Attendance</b><button type="button" data-a="close" aria-label="Close">&#215;</button></header>'
@@ -110,7 +110,7 @@
     var label = kind === "in" ? "Check in" : "Check out";
     var withoutLocation = function (why) {
       if (S.office) return submit(new FormData(), auto);
-      if (auto) { busy(false, label); openCard("Your attendance was not marked yet. " + why); return; }
+      if (auto) return submit(new FormData(), auto);   // the first sign-in is recorded anyway: time, IP address and device
       busy(false, label);
       err(why);
     };
@@ -130,6 +130,7 @@
   }
   function submit(fd, auto) {
     fd.append("kind", pending);
+    try { fd.append("screen", screen.width + "x" + screen.height); } catch (x) { /* no screen size */ }
     if (auto) fd.append("auto", "1");
     busy(true, "Saving…");
     api("/check", fd).then(function (j) {
