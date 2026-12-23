@@ -12,6 +12,7 @@ require_once __DIR__ . '/home.php';
 require_once __DIR__ . '/hsec-qb.php';
 require_once __DIR__ . '/hsec-atl.php';
 require_once __DIR__ . '/hsec-atlst.php';
+require_once __DIR__ . '/hsec-di.php';
 require_once __DIR__ . '/hsec-mail.php';
 require_once __DIR__ . '/land.php';
 require_once __DIR__ . '/modusers.php';
