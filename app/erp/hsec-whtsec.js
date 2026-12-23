@@ -183,6 +183,12 @@
     return rows.sort(function (a, b) { return String(a.date).localeCompare(String(b.date)); });
   }
 
+  function rateNow(r) {
+    if (!r.sec || r.sec === "none" || String(r.date) < "2026-07-01") return null;
+    var v = safe(function () { return vendorByName(r.party); }, null); if (!v) return null;
+    var x = safe(function () { return whtFor(Object.assign({}, v, { whtSec: r.sec })); }, null);
+    return x === null || x === undefined ? null : x;
+  }
   var ST = { side: "sup", from: "", to: "", sec: "", q: "" };
   function inRange(d) { return (!ST.from || d >= ST.from) && (!ST.to || d <= ST.to); }
   function status(r) {
@@ -234,8 +240,13 @@
       '<td><b>Total</b></td><td></td><td class="num"><b>' + fmt(T.g) + '</b></td><td class="num"><b>' + fmt(T.t) + '</b></td><td class="num"><b>' + fmt(T.t - T.l) + '</b></td><td class="num"><b>' + fmt(T.l) + "</b></td>");
     out += "<h3>By supplier</h3>" + table([["Supplier"], ["Section"], ["Gross paid", 1], ["Tax withheld", 1], ["Not deposited", 1]],
       Object.keys(bps).sort().map(function (k) { var p = bps[k]; return "<tr><td>" + esc(p.party || "(no name)") + "</td><td>" + esc(secLabel(p.sec)) + '</td><td class="num">' + fmt(p.g) + '</td><td class="num">' + fmt(p.t) + '</td><td class="num">' + fmt(p.left) + "</td></tr>"; }));
-    out += "<h3>Every deduction</h3>" + table([["Date"], ["Voucher"], ["Supplier"], ["Section"], ["Gross paid", 1], ["Rate %", 1], ["Tax withheld", 1], ["Deposited with FBR"]],
-      D.rows.map(function (r) { var st = status(r); return "<tr><td>" + fdate(r.date) + '</td><td><span class="fs-vlink">' + esc(r.ref) + "</span></td><td>" + esc(r.party) + "</td><td>" + esc(secLabel(r.sec)) + '</td><td class="num">' + fmt(r.gross) + '</td><td class="num">' + r.pct + '</td><td class="num">' + fmt(r.tax) + '</td><td><span class="pill ' + st[1] + '">' + esc(st[0]) + "</span></td></tr>"; }));
+    // FY 2026-27 rates (hassan, 2026-12-23: "fix where it was deducted wrong"): a deduction from 1 Jul 2026 at a rate
+    // other than today's table for that supplier and section is flagged; it is put right with Reverse and correct.
+    var off = 0;
+    D.rows.forEach(function (r) { r.now = rateNow(r); if (r.now !== null && Math.abs(r.now - num(r.pct)) > 0.05) off++; });
+    if (off) out += '<p class="callout" style="border-left:4px solid #c8202f;padding:8px 12px">' + off + " deduction" + (off === 1 ? " was" : "s were") + " made at a rate other than the FY 2026-27 rate now in Setup › Tax rates (marked below). Open the voucher and use Reverse and correct to put the tax right.</p>";
+    out += "<h3>Every deduction</h3>" + table([["Date"], ["Voucher"], ["Supplier"], ["Section"], ["Gross paid", 1], ["Rate %", 1], ["Rate now", 1], ["Tax withheld", 1], ["Deposited with FBR"]],
+      D.rows.map(function (r) { var st = status(r), bad = r.now !== null && Math.abs(r.now - num(r.pct)) > 0.05; return "<tr" + (bad ? ' style="background:#fff1f1"' : "") + "><td>" + fdate(r.date) + '</td><td><span class="fs-vlink">' + esc(r.ref) + "</span></td><td>" + esc(r.party) + "</td><td>" + esc(secLabel(r.sec)) + '</td><td class="num">' + fmt(r.gross) + '</td><td class="num">' + r.pct + '</td><td class="num">' + (r.now === null ? "" : bad ? '<b style="color:#c8202f">' + r.now + "</b>" : r.now) + '</td><td class="num">' + fmt(r.tax) + '</td><td><span class="pill ' + st[1] + '">' + esc(st[0]) + "</span></td></tr>"; }));
     out += "<h3>Deposits with FBR</h3>" + table([["Date"], ["Voucher"], ["CPR / challan"], ["Amount", 1]],
       D.deps.map(function (d) { return "<tr><td>" + fdate(d.date) + '</td><td><span class="fs-vlink">' + esc(d.ref) + "</span></td><td>" + esc(d.cpr) + '</td><td class="num">' + fmt(d.amt) + "</td></tr>"; }));
     out += '<p class="note">Built from posted vouchers. A deposit is a posted payment out of 220302 (e.g. from the Tax calendar); it is matched to the oldest deductions first. Section comes from the payment (Payables › Payments), else the bill, else the supplier, else the monthly expense type.</p>';
