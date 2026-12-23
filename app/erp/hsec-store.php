@@ -313,6 +313,8 @@ function hsec_api(string $rest): void
         hsec_hist($me);
     } elseif ($rest === '/atl') {
         atl_api($me, $method);
+    } elseif ($rest === '/di') {
+        di_api($me, $method);
     } elseif ($rest === '/amcmail' && $method === 'POST') {
         hsec_amc_mail($me);
     } elseif (str_starts_with($rest, '/att')) {
@@ -704,6 +706,15 @@ function hsec_write(array $me): void
         if ($why === null && $coll === 'journals' && $new !== null && ($old['ref'] ?? null) !== ($new['ref'] ?? null) && hsec_unique_ref($db, $id, $new)) {
             $json = json_encode($new, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
             $renumbered = true;
+        }
+        if ($why === null && $coll === 'receivables' && function_exists('di_hsec_write')) {
+            // FBR Digital Invoicing (hsec-di.php): the FBR invoice number is the server's; a sent invoice is locked
+            $before = $new;
+            $why = di_hsec_write($old, $new);
+            if ($new !== $before) {
+                $json = $new === null ? null : json_encode($new, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+                $chained = true;
+            }
         }
         if ($why === null && $coll === 'leave' && function_exists('lf_hsec_write')) {
             // the leave approval chain (leave-flow.php): starts it, keeps it in step, guards its Status
