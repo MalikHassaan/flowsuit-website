@@ -156,6 +156,7 @@ function taj_inject(array $me): string
         . '<script>' . file_get_contents(__DIR__ . '/taj-year.js') . '</script>'
         . '<script>' . file_get_contents(__DIR__ . '/taj-sector.js') . '</script>'
         . '<script>' . file_get_contents(__DIR__ . '/taj-category.js') . '</script>'
+        . '<script>' . file_get_contents(__DIR__ . '/taj-salesmon.js') . '</script>'
         . chat_inject($me, 'taj')
         // Sign-out and user management happen in the ERP itself.
         . '<style>#lock,[data-tab="users"],.mod:has([data-mod="admin"]){display:none!important}'
@@ -438,6 +439,32 @@ function taj_category_hooks(string $html): string
     return $html;
 }
 
+// Monthly sales of the current year under "Sales by quarter and sector" on the Sales Trend page, screen and PDF
+// (taj-salesmon.js; hassan, 2026-12-23). Unchanged unless every anchor is found once.
+function taj_salesmon_hooks(string $html): string
+{
+    $m = 'window.FS_SMON';
+    $pairs = [
+        '      salesTrend: salesTrend(V(["bookYear", "bookQuarter", "sector"]), cut, !!pr), bankOnly: !!bankOnly,'
+            => "$0\n      fssmon: $m ? FS_SMON.build(V([\"bookYear\", \"bookQuarter\", \"sector\"]), cut) : null,",
+        'card("Sales by quarter and sector", table(r.salesTrend, { pivot: 1 }), "Click a row or sector heading to filter");'
+            => "card(\"Sales by quarter and sector\", table(r.salesTrend, { pivot: 1 }), \"Click a row or sector heading to filter\") + (r.fssmon ? card(\"Monthly sales, \" + r.fssmon.year, table(r.fssmon.table), \"Sale value of orders booked in each month of \" + r.fssmon.year + \". Click a sector heading to filter\") : \"\");",
+        'case "sales": T("Sales by booking quarter", r.salesTrend, 1); break;'
+            => 'case "sales": T("Sales by booking quarter", r.salesTrend, 1); if (r.fssmon) T("Monthly sales, " + r.fssmon.year, r.fssmon.table); break;',
+        '    sales: { charts: { "c-sales": [0, 0, 1, .36] }, tables: [[0, .4, 1, .6]] },'
+            => '    sales: { charts: { "c-sales": [0, 0, 1, .26] }, tables: [[0, .28, 1, .36], [0, .66, 1, .34]] },',
+    ];
+    foreach ($pairs as $find => $with) {
+        if (substr_count($html, $find) !== 1) {
+            return $html;
+        }
+    }
+    foreach ($pairs as $find => $with) {
+        $html = str_replace($find, str_replace('$0', $find, $with), $html);
+    }
+    return $html;
+}
+
 // "Suspense" sector shown as "Un-applied Receipts" everywhere in TAJ (hassan, 2026-12-16): renamed as orders and
 // receipt heads are prepared, so pages, filters and exports all use the new name.
 function taj_unapplied_hooks(string $html): string
@@ -480,7 +507,7 @@ function taj_exorder_hooks(string $html): string
 function taj_wording(string $html): string
 {
     $html = taj_exorder_hooks($html);
-    $html = taj_scope_hooks(taj_cash_hooks(taj_unapplied_hooks(taj_category_hooks(taj_bankday_hooks(taj_sector_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html)))))))));
+    $html = taj_salesmon_hooks(taj_scope_hooks(taj_cash_hooks(taj_unapplied_hooks(taj_category_hooks(taj_bankday_hooks(taj_sector_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html))))))))));
     return strtr($html, [
         'ask the report owner to raise your access in the Share menu.' => 'ask an ERP admin for View and upload access.',
         '>claude.ai account</th>' => '>ERP account</th>',
