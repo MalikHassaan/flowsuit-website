@@ -111,6 +111,9 @@ function hsec_nav_full(): array
 {
     $nav = hsec_nav();
     foreach ($nav as $i => [$name]) {
+        if ($name === 'My workforce') {
+            $nav[$i][0] = 'Human Resources';   // same name as the HSEC menu (hsec_wording)
+        }
         if ($name === 'Home') {
             $nav[$i][1][] = ['mgmt', 'Management dashboard'];
         }
@@ -489,7 +492,7 @@ const HSEC_ADDONS = [
     'hsec-salpay.js',
     'hsec-fuel.js',
     'hsec-bankob.js',
-    'hsec-bankshort.js', 'hsec-paybank.js', 'hsec-wages.js', 'hsec-payone.js', 'hsec-empcode.js', 'hsec-fsnote.js', 'hsec-hrrpt.js', 'hsec-orggroup.js', 'hsec-medallow.js', 'hsec-leaverule.js', 'hsec-leavechain.js', 'hsec-delask.js',
+    'hsec-bankshort.js', 'hsec-paybank.js', 'hsec-wages.js', 'hsec-payone.js', 'hsec-empcode.js', 'hsec-fsnote.js', 'hsec-hrrpt.js', 'hsec-orggroup.js', 'hsec-medallow.js', 'hsec-leaverule.js', 'hsec-leavechain.js', 'hsec-delask.js', 'hsec-loanbank.js',
     'hsec-entpick.js',
     'hsec-bankreg.js',
     'hsec-ledgers.js',
