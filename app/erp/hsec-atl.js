@@ -191,9 +191,9 @@
       }).join("") : "<tr><td colspan=\"8\" class=\"muted\">No suppliers here.</td></tr>") + "</tbody></table></div>";
     return "<div data-fsatl>" + "<p>" + head + "</p>" + err + run +
       cards +
-      "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Search the ATL</b> by NTN or, for a sole proprietor, CNIC: " +
-      "<select id=\"fsAtlT\" style=\"width:auto\"><option value=\"ntn\"" + (qt === "ntn" ? " selected" : "") + ">NTN</option><option value=\"cnic\"" + (qt === "cnic" ? " selected" : "") + ">CNIC (sole proprietor)</option></select> " +
-      "<input id=\"fsAtlQ\" inputmode=\"numeric\" placeholder=\"" + (qt === "cnic" ? "35202-1234567-1" : "1234567-8") + "\" maxlength=\"" + (qt === "cnic" ? 15 : 9) + "\" style=\"width:170px\"> <button class=\"btn\" id=\"fsAtlFind\">Search</button>" +
+      "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Search the ATL</b> by NTN, CNIC (sole proprietor) or STRN: " +
+      "<select id=\"fsAtlT\" style=\"width:auto\"><option value=\"ntn\"" + (qt === "ntn" ? " selected" : "") + ">NTN</option><option value=\"cnic\"" + (qt === "cnic" ? " selected" : "") + ">CNIC (sole proprietor)</option><option value=\"strn\"" + (qt === "strn" ? " selected" : "") + ">STRN (sales tax)</option></select> " +
+      "<input id=\"fsAtlQ\" inputmode=\"numeric\" placeholder=\"" + qPh(qt) + "\" maxlength=\"" + qMax(qt) + "\" style=\"width:170px\"> <button class=\"btn\" id=\"fsAtlFind\">Search</button>" +
       "<div id=\"fsAtlAns\" style=\"margin-top:6px\"></div></div>" +
       (n.none && canEdit() ? "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Suppliers without an NTN / CNIC (" + n.none + ")</b>: find them on the FBR list by name. " +
         "<button class=\"btn\" id=\"fsAtlNm\"" + (nmBusy ? " disabled" : "") + ">" + (nmBusy ? "Searching… " + nmPct + "%" : nm ? "Search again" : "Find NTNs by supplier name") + "</button>" +
@@ -203,16 +203,37 @@
       "<p class=\"muted\">A company (Pvt Ltd) is checked by its 7-digit NTN; a sole proprietor by the 13-digit CNIC. A supplier not on the list is a Non-filer, and its withholding rate becomes the section rate × the non-filer multiple in Setup › Tax rates.</p></div>";
   }
 
+  function qPh(t) { return t === "cnic" ? "35202-1234567-1" : t === "strn" ? "17-00-1234-567-89" : "1234567-8"; }
+  function qMax(t) { return t === "cnic" ? 15 : t === "strn" ? 17 : 9; }
+  // STRN (hassan, 2026-12-23): FBR's sales tax list, plus any HSEC supplier saved with that STRN and its income tax status.
+  function findStrn(q, out) {
+    var d = q.replace(/\D+/g, "").replace(/^0+/, "");
+    if (d.length < 6 || d.length > 13) { out.innerHTML = "<span style=\"color:#c8202f\">An STRN has 13 digits (17-00-1234-567-89); a newer one is the NTN or CNIC itself.</span>"; return; }
+    var mine = ((typeof Store !== "undefined" && Store.data && Store.data.vendors) || []).filter(function (v) { return v.strn && String(v.strn).replace(/\D+/g, "").replace(/^0+/, "") === d; });
+    var sup = mine.length ? "<div style=\"margin-top:4px\">" + mine.map(function (v) {
+      return "<div>Supplier: <b>" + esc(v.name || "") + "</b> (" + esc(v.entity || "") + ")" + (v.ntn ? " · NTN / CNIC " + esc(v.ntn) : " · no NTN saved") +
+        " · Income tax ATL: " + (v.filer === "Yes" ? "<b style=\"color:#0f997b\">Filer</b>" : v.filer === "No" ? "<b style=\"color:#c8202f\">Non-filer</b>" : "not checked") +
+        (canEdit() ? " <button class=\"btn sm\" data-fsatledit=\"" + esc(v.id) + "\">Edit</button>" : "") + "</div>";
+    }).join("") + "</div>" : "<div class=\"muted\" style=\"margin-top:4px\">No HSEC supplier is saved with this STRN.</div>";
+    out.textContent = "Searching…";
+    stLookup(q).then(function (j) {
+      var fb = !j || j.error ? "<span style=\"color:#c8202f\">" + esc((j && j.error) || "Could not check.") + "</span>"
+        : j.found ? "<b>" + esc(nameOf(j.name) || "(no name on FBR's list)") + "</b> · <span style=\"color:#0f997b;font-weight:600\">Active on the sales tax ATL</span> <span class=\"muted\">(list of " + esc(j.listAt || "?") + ")</span>"
+        : "<span style=\"color:#c8202f;font-weight:600\">Not found on the sales tax ATL by this number</span> <span class=\"muted\">(list of " + esc(j.listAt || "?") + "). FBR's list has no STRN column, so an old 13-digit STRN is found only through the supplier's NTN / CNIC.</span>";
+      out.innerHTML = fb + sup;
+    });
+  }
   function find() {
     var q = document.getElementById("fsAtlQ"), out = document.getElementById("fsAtlAns");
     if (!q || !out || !q.value.trim()) return;
+    if (qt === "strn") { findStrn(q.value.trim(), out); return; }
     var d = q.value.replace(/\D+/g, "");
     if (qt === "cnic" ? d.length !== 13 : d.length !== 7 && d.length !== 8) { out.innerHTML = "<span style=\"color:#c8202f\">" + (qt === "cnic" ? "A CNIC has 13 digits." : "An NTN has 7 digits, or 8 with the check digit.") + "</span>"; return; }
     out.textContent = "Searching…";
     lookup(q.value.trim()).then(function (j) { out.innerHTML = said(j); });
   }
   document.addEventListener("input", function (e) {
-    if (e.target && e.target.id === "fsAtlQ") { e.target.value = dash(e.target.value, qt); return; }
+    if (e.target && e.target.id === "fsAtlQ") { e.target.value = qt === "strn" ? strnDash(e.target.value) : dash(e.target.value, qt); return; }
     if (!e.target || e.target.id !== "fsAtlF") return;
     fq = e.target.value; var pos = e.target.selectionStart;
     safe(function () { render(); });
@@ -222,7 +243,7 @@
     if (!e.target || e.target.id !== "fsAtlT") return;
     qt = e.target.value;
     var q = document.getElementById("fsAtlQ"), out = document.getElementById("fsAtlAns");
-    if (q) { q.value = ""; q.placeholder = qt === "cnic" ? "35202-1234567-1" : "1234567-8"; q.maxLength = qt === "cnic" ? 15 : 9; q.focus(); }
+    if (q) { q.value = ""; q.placeholder = qPh(qt); q.maxLength = qMax(qt); q.focus(); }
     if (out) out.innerHTML = "";
   });
   document.addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target && e.target.id === "fsAtlQ") { e.preventDefault(); find(); } });
