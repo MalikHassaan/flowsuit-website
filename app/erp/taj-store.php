@@ -440,19 +440,22 @@ function taj_category_hooks(string $html): string
 }
 
 // Monthly sales of the current year under "Sales by quarter and sector" on the Sales Trend page, screen and PDF
-// (taj-salesmon.js; hassan, 2026-12-23). Unchanged unless every anchor is found once.
+// (taj-salesmon.js; hassan, 2026-12-23). The quarter bar chart is gone from the page and its PDF (hassan, same day:
+// "remove the graphs"); the small chart on the All reports tile stays. Unchanged unless every anchor is found once.
 function taj_salesmon_hooks(string $html): string
 {
     $m = 'window.FS_SMON';
     $pairs = [
         '      salesTrend: salesTrend(V(["bookYear", "bookQuarter", "sector"]), cut, !!pr), bankOnly: !!bankOnly,'
             => "$0\n      fssmon: $m ? FS_SMON.build(V([\"bookYear\", \"bookQuarter\", \"sector\"]), cut) : null,",
+        '        html = kp + card("Sales by booking quarter", canvas("c-sales"), "Dark: this year. Light: last year. Click to filter") + '
+            => '        html = kp + ',
         'card("Sales by quarter and sector", table(r.salesTrend, { pivot: 1 }), "Click a row or sector heading to filter");'
             => "card(\"Sales by quarter and sector\", table(r.salesTrend, { pivot: 1 }), \"Click a row or sector heading to filter\") + (r.fssmon ? card(\"Monthly sales, \" + r.fssmon.year, table(r.fssmon.table), \"Sale value of orders booked in each month of \" + r.fssmon.year + \". Click a sector heading to filter\") : \"\");",
         'case "sales": T("Sales by booking quarter", r.salesTrend, 1); break;'
             => 'case "sales": T("Sales by booking quarter", r.salesTrend, 1); if (r.fssmon) T("Monthly sales, " + r.fssmon.year, r.fssmon.table); break;',
         '    sales: { charts: { "c-sales": [0, 0, 1, .36] }, tables: [[0, .4, 1, .6]] },'
-            => '    sales: { charts: { "c-sales": [0, 0, 1, .26] }, tables: [[0, .28, 1, .36], [0, .66, 1, .34]] },',
+            => '    sales: { charts: {}, tables: [[0, 0, 1, .48], [0, .52, 1, .48]] },',
     ];
     foreach ($pairs as $find => $with) {
         if (substr_count($html, $find) !== 1) {
