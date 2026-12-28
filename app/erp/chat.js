@@ -576,9 +576,9 @@
       api("/minutes", body).then(function (j) {
         list = null;
         return poll().then(function () {
-          show("room", body.room);
+          show("meet");
           if (j.sentTo && j.sentTo.length) setTimeout(function () { alert("Minutes saved and sent to " + j.sentTo.join(", ") + "."); }, 50);
-          else setTimeout(function () { alert("Minutes saved in the meeting chat. Nobody is set as Group GM Finance (Users and access › HSEC voucher role), so they were not sent anywhere else."); }, 50);
+          else setTimeout(function () { alert("Minutes saved, but NOT sent: nobody is set as Group GM Finance (Users and access › person › HSEC voucher role). Set it, then press Correct minutes to send them."); }, 50);
         });
       }).catch(function (x) { btn.disabled = false; err(x.message); });
     }
@@ -589,7 +589,7 @@
     function row(g) {
       var s = state(g), mine = g.by === C.uid || C.admin;
       return '<div class="fsc-mrow is-' + s + '"><div><b>' + esc(g.title) + "</b><small>" + esc(nice(g)) + " · " + g.minutes + " min</small><small>" + esc(g.roomName) + " · " + g.people + " people</small>" + who(g) + "</div>"
-        + '<div class="fsc-mact">' + (g.hasMom ? '<a href="' + C.api + "/mom/" + g.id + '" target="_blank" rel="noopener">View minutes</a>' : "")
+        + '<div class="fsc-mact">' + (g.hasMom && (mine || C.admin) ? '<a href="' + C.api + "/mom/" + g.id + '" target="_blank" rel="noopener">View minutes</a>' : "")
         + (!g.cancelled && g.started && mine ? '<button type="button" data-act="mom" data-mid="' + g.id + '">' + (g.hasMom ? "Correct minutes" : "Write minutes") + "</button>" : "")
         + (s === "cancelled" ? "<em>Cancelled</em>" : s === "over" ? "<em>Ended</em>"
           : '<a class="fsc-join" href="' + esc(g.link) + '" target="_blank" rel="noopener noreferrer">Join</a>' + (mine ? '<button type="button" data-act="meetcancel" data-mid="' + g.id + '" data-mroom="' + g.room + '">Cancel</button>' : ""))
