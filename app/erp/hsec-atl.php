@@ -239,6 +239,57 @@ function atl_name_of(string $k): string
     return (string) ($r->fetchColumn() ?: '');
 }
 
+// Name search on the FBR list (hassan, 2026-12-28: "search by name also"). The ~8.5M names are not indexed, so the
+// list is read in slices of 200,000 rows for up to ~7 seconds per request; the page asks again with ?after= until it is
+// done or has enough matches. Every typed word must appear, in that order (LIKE %W1%W2%).
+function atl_name_search(string $q, int $after): array
+{
+    $lf = atl_dir() . '/lookup.sqlite';
+    if (!is_file($lf)) {
+        return ['error' => 'The search list is made the next time the laptop sends the FBR list.'];
+    }
+    preg_match_all('/[A-Z0-9]+/', strtoupper($q), $m);
+    $words = array_values(array_filter($m[0], fn($w) => !in_array($w, ['M', 'S', 'MS', 'PVT', 'LTD', 'PRIVATE', 'LIMITED', 'THE', 'CO', 'AND', 'OF'], true)));
+    if (strlen(implode('', $words)) < 3) {
+        return ['error' => 'Type at least 3 letters of the name (words like Pvt, Ltd and M/S are left out).'];
+    }
+    $like = '%' . implode('%', $words) . '%';
+    $db = new PDO('sqlite:' . $lf);
+    $cf = atl_dir() . '/lookup-count.json';
+    $c = json_decode((string) @file_get_contents($cf), true);
+    if (($c['at'] ?? 0) !== filemtime($lf)) {
+        $c = ['at' => filemtime($lf), 'n' => (int) $db->query('SELECT COUNT(*) FROM t')->fetchColumn(),
+            'min' => (int) $db->query('SELECT MIN(k) FROM t')->fetchColumn(), 'max' => (int) $db->query('SELECT MAX(k) FROM t')->fetchColumn()];
+        @file_put_contents($cf, json_encode($c));
+    }
+    $edge = $db->prepare('SELECT k FROM t WHERE k > ? ORDER BY k LIMIT 1 OFFSET 199999');
+    $find = $db->prepare('SELECT k, n FROM t WHERE k > ? AND k <= ? AND n LIKE ? LIMIT 60');
+    $below = $db->prepare('SELECT COUNT(*) FROM t WHERE k <= ?');
+    $hits = [];
+    $t0 = microtime(true);
+    $done = false;
+    while (microtime(true) - $t0 < 7 && count($hits) < 50) {
+        $edge->execute([$after]);
+        $to = $edge->fetchColumn();
+        $to = $to === false ? PHP_INT_MAX : (int) $to;
+        $find->execute([$after, $to, $like]);
+        foreach ($find->fetchAll(PDO::FETCH_NUM) as [$k, $n]) {
+            $hits[] = [(string) $k, (string) $n];
+        }
+        $after = $to;
+        if ($to === PHP_INT_MAX) {
+            $done = true;
+            break;
+        }
+    }
+    $pct = 100;
+    if (!$done) {
+        $below->execute([$after]);
+        $pct = $c['n'] ? (int) min(99, floor($below->fetchColumn() / $c['n'] * 100)) : 0;
+    }
+    return ['hits' => array_slice($hits, 0, 60), 'next' => $done ? null : $after, 'pct' => $pct, 'listAt' => atl_status()['at'] ?? null];
+}
+
 function atl_lookup(string $q): array
 {
     $k = atl_key($q);
@@ -720,6 +771,9 @@ function atl_api(array $me, string $method): void
 {
     if ($method === 'GET' && isset($_GET['st'])) {
         taj_json(atl_st_find((string) $_GET['st']));
+    }
+    if ($method === 'GET' && isset($_GET['name'])) {
+        taj_json(atl_name_search(mb_substr((string) $_GET['name'], 0, 80), max(-1, (int) ($_GET['after'] ?? -1))));
     }
     if ($method === 'GET' && isset($_GET['q'])) {
         taj_json(atl_lookup((string) $_GET['q']));

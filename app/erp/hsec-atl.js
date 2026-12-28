@@ -26,7 +26,7 @@
       .then(function (r) { return r.json(); }).catch(function () { return { error: "No answer from the server." }; });
   }
   // Dashes go in as the number is typed: NTN 1234567-8, CNIC 35202-1234567-1.
-  var qt = "ntn";
+  var qt = "name";
   function dash(v, t) {
     var d = String(v || "").replace(/\D+/g, "");
     if (t === "cnic") { d = d.slice(0, 13); return d.length > 12 ? d.slice(0, 5) + "-" + d.slice(5, 12) + "-" + d.slice(12) : d.length > 5 ? d.slice(0, 5) + "-" + d.slice(5) : d; }
@@ -191,9 +191,9 @@
       }).join("") : "<tr><td colspan=\"8\" class=\"muted\">No suppliers here.</td></tr>") + "</tbody></table></div>";
     return "<div data-fsatl>" + "<p>" + head + "</p>" + err + run +
       cards +
-      "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Search the ATL</b> by NTN, CNIC (sole proprietor) or STRN: " +
-      "<select id=\"fsAtlT\" style=\"width:auto\"><option value=\"ntn\"" + (qt === "ntn" ? " selected" : "") + ">NTN</option><option value=\"cnic\"" + (qt === "cnic" ? " selected" : "") + ">CNIC (sole proprietor)</option><option value=\"strn\"" + (qt === "strn" ? " selected" : "") + ">STRN (sales tax)</option></select> " +
-      "<input id=\"fsAtlQ\" inputmode=\"numeric\" placeholder=\"" + qPh(qt) + "\" maxlength=\"" + qMax(qt) + "\" style=\"width:170px\"> <button class=\"btn\" id=\"fsAtlFind\">Search</button>" +
+      "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Search the ATL</b> by name, NTN, CNIC (sole proprietor) or STRN: " +
+      "<select id=\"fsAtlT\" style=\"width:auto\"><option value=\"name\"" + (qt === "name" ? " selected" : "") + ">Name</option><option value=\"ntn\"" + (qt === "ntn" ? " selected" : "") + ">NTN</option><option value=\"cnic\"" + (qt === "cnic" ? " selected" : "") + ">CNIC (sole proprietor)</option><option value=\"strn\"" + (qt === "strn" ? " selected" : "") + ">STRN (sales tax)</option></select> " +
+      "<input id=\"fsAtlQ\" inputmode=\"" + (qt === "name" ? "text" : "numeric") + "\" placeholder=\"" + qPh(qt) + "\" maxlength=\"" + qMax(qt) + "\" style=\"width:" + (qt === "name" ? 260 : 170) + "px\"> <button class=\"btn\" id=\"fsAtlFind\">Search</button>" +
       "<div id=\"fsAtlAns\" style=\"margin-top:6px\"></div></div>" +
       (n.none && canEdit() ? "<div class=\"panel\" style=\"padding:10px 14px;margin:12px 0\"><b>Suppliers without an NTN / CNIC (" + n.none + ")</b>: find them on the FBR list by name. " +
         "<button class=\"btn\" id=\"fsAtlNm\"" + (nmBusy ? " disabled" : "") + ">" + (nmBusy ? "Searching… " + nmPct + "%" : nm ? "Search again" : "Find NTNs by supplier name") + "</button>" +
@@ -203,8 +203,8 @@
       "<p class=\"muted\">A company (Pvt Ltd) is checked by its 7-digit NTN; a sole proprietor by the 13-digit CNIC. A supplier not on the list is a Non-filer, and its withholding rate becomes the section rate × the non-filer multiple in Setup › Tax rates.</p></div>";
   }
 
-  function qPh(t) { return t === "cnic" ? "35202-1234567-1" : t === "strn" ? "17-00-1234-567-89" : "1234567-8"; }
-  function qMax(t) { return t === "cnic" ? 15 : t === "strn" ? 17 : 9; }
+  function qPh(t) { return t === "name" ? "Company or person, e.g. Jeewajee" : t === "cnic" ? "35202-1234567-1" : t === "strn" ? "17-00-1234-567-89" : "1234567-8"; }
+  function qMax(t) { return t === "name" ? 80 : t === "cnic" ? 15 : t === "strn" ? 17 : 9; }
   // Whatever is searched (NTN, CNIC or STRN), the answer also shows the other numbers known for that taxpayer
   // (hassan, 2026-12-23: "NTN should also be shown"): from FBR's sales tax list (its rows carry NTN and CNIC) and from
   // HSEC suppliers saved with that number, with their income tax filer status.
@@ -255,10 +255,45 @@
     out.textContent = "Searching…";
     answer(q, "strn", out, "");
   }
+  // Name search (hassan, 2026-12-28): the server reads the 8.5M names in slices; the page keeps asking until the whole
+  // list is read or 50 matches are found. "Details" shows that taxpayer as an NTN / CNIC search does.
+  var nameRun = 0;
+  function noFmt(k) { k = String(k); if (k.length < 7) k = ("0000000" + k).slice(-7); return k.length === 13 ? k.slice(0, 5) + "-" + k.slice(5, 12) + "-" + k.slice(12) : k; }
+  function findName(q, out) {
+    var run = ++nameRun, hits = [];
+    function draw(j, busy) {
+      var h = busy ? "<div class=\"muted\">Searching FBR's list… " + (j.pct || 0) + "%" + (hits.length ? " · " + hits.length + " found so far" : "") + "</div>" : "";
+      if (!busy) h += hits.length ? "<div>" + (hits.length >= 50 ? "50+ matches (first 50 shown; type more of the name to narrow it)" : hits.length + (hits.length === 1 ? " match" : " matches")) + " on the FBR Active Taxpayer List <span class=\"muted\">(list of " + esc(j.listAt || "?") + ")</span></div>"
+        : "<span style=\"color:#c8202f;font-weight:600\">No name on the FBR Active Taxpayer List contains these words.</span> <span class=\"muted\">A business not on the list is a non-filer, or is listed under another spelling.</span>";
+      if (hits.length) h += "<div style=\"max-height:360px;overflow:auto;margin-top:6px\"><table><thead><tr><th>NTN / CNIC</th><th>Name on the FBR list</th><th></th></tr></thead><tbody>" + hits.slice(0, 50).map(function (x) {
+        return "<tr><td style=\"white-space:nowrap\">" + esc(noFmt(x[0])) + "<div class=\"muted\" style=\"font-size:11px\">" + (String(x[0]).length === 13 ? "CNIC" : "NTN") + "</div></td><td>" + esc(nameOf(x[1])) + "<div data-fsatlnd=\"" + esc(x[0]) + "\"></div></td><td><button class=\"btn sm\" data-fsatlnm=\"" + esc(x[0]) + "\">Details</button></td></tr>";
+      }).join("") + "</tbody></table></div>";
+      out.innerHTML = h;
+    }
+    function step(after) {
+      fetch(API + "?name=" + encodeURIComponent(q) + "&after=" + after, { credentials: "same-origin" }).then(function (r) { return r.json(); }).catch(function () { return { error: "No answer from the server." }; }).then(function (j) {
+        if (run !== nameRun) return;
+        if (!j || j.error) { out.innerHTML = "<span style=\"color:#c8202f\">" + esc((j && j.error) || "Could not search.") + "</span>"; return; }
+        hits = hits.concat(j.hits || []);
+        if (j.next !== null && j.next !== undefined && hits.length < 50) { draw(j, true); step(j.next); } else draw(j, false);
+      });
+    }
+    out.innerHTML = "<div class=\"muted\">Searching FBR's list…</div>";
+    step(-1);
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target && e.target.closest ? e.target.closest("[data-fsatlnm]") : null; if (!b) return;
+    var k = b.getAttribute("data-fsatlnm"), t = k.length === 13 ? "cnic" : "ntn", box = document.querySelector("[data-fsatlnd=\"" + k + "\"]");
+    if (!box) return;
+    box.innerHTML = "<span class=\"muted\">Checking…</span>";
+    var qv = noFmt(k);
+    lookup(qv).then(function (j) { box.innerHTML = said(j); answer(qv, t, box, said(j)); });
+  });
   function find() {
     var q = document.getElementById("fsAtlQ"), out = document.getElementById("fsAtlAns");
     if (!q || !out || !q.value.trim()) return;
     if (qt === "strn") { findStrn(q.value.trim(), out); return; }
+    if (qt === "name") { findName(q.value.trim(), out); return; }
     var d = q.value.replace(/\D+/g, "");
     if (qt === "cnic" ? d.length !== 13 : d.length !== 7 && d.length !== 8) { out.innerHTML = "<span style=\"color:#c8202f\">" + (qt === "cnic" ? "A CNIC has 13 digits." : "An NTN has 7 digits, or 8 with the check digit.") + "</span>"; return; }
     out.textContent = "Searching…";
@@ -266,6 +301,7 @@
     lookup(qv).then(function (j) { out.innerHTML = said(j); answer(qv, qt, out, said(j)); });
   }
   document.addEventListener("input", function (e) {
+    if (e.target && e.target.id === "fsAtlQ" && qt === "name") return;
     if (e.target && e.target.id === "fsAtlQ") { e.target.value = qt === "strn" ? strnDash(e.target.value) : dash(e.target.value, qt); return; }
     if (!e.target || e.target.id !== "fsAtlF") return;
     fq = e.target.value; var pos = e.target.selectionStart;
@@ -276,7 +312,7 @@
     if (!e.target || e.target.id !== "fsAtlT") return;
     qt = e.target.value;
     var q = document.getElementById("fsAtlQ"), out = document.getElementById("fsAtlAns");
-    if (q) { q.value = ""; q.placeholder = qPh(qt); q.maxLength = qMax(qt); q.focus(); }
+    if (q) { q.value = ""; q.placeholder = qPh(qt); q.maxLength = qMax(qt); q.inputMode = qt === "name" ? "text" : "numeric"; q.style.width = (qt === "name" ? 260 : 170) + "px"; q.focus(); }
     if (out) out.innerHTML = "";
   });
   document.addEventListener("keydown", function (e) { if (e.key === "Enter" && e.target && e.target.id === "fsAtlQ") { e.preventDefault(); find(); } });
