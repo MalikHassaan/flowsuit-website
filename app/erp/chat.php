@@ -100,7 +100,7 @@ function chat_mom_text(array $g, array $mom, array $names): string
 function chat_mom_page(int $id, array $me): void
 {
     $g = chat_meet_get($id);
-    if (!$g || $g['mom'] === '' || (!chat_member((int) $g['room_id'], (int) $me['id']) && !$me['is_admin'] && !chat_mom_reader((int) $me['id']))) {
+    if (!$g || $g['mom'] === '' || !chat_mom_can((int) $me['id'], (bool) $me['is_admin'], $g)) {
         http_response_code(404);
         exit('Not found');
     }
@@ -132,6 +132,13 @@ function chat_mom_readers(): array
 function chat_mom_reader(int $uid): bool
 {
     return in_array($uid, chat_mom_readers(), true);
+}
+
+// Who may read the minutes: the Group GM Finance, the person who scheduled the meeting or wrote the minutes, admins.
+function chat_mom_can(int $uid, bool $admin, array $g): bool
+{
+    $mom = json_decode((string) $g['mom'], true) ?: [];
+    return $admin || chat_mom_reader($uid) || (int) $g['created_by'] === $uid || (int) ($mom['by'] ?? 0) === $uid;
 }
 
 function chat_meet_get(int $id): ?array
@@ -574,8 +581,8 @@ function chat_api(string $sub): void
         $db->beginTransaction();
         $db->prepare('UPDATE chat_meetings SET mom = ? WHERE id = ?')->execute([json_encode($mom, JSON_UNESCAPED_UNICODE), $g['id']]);
         $text = ($again ? "(Corrected)\n" : '') . chat_mom_text($g, $mom, $names);
+        // only the Group GM Finance gets them (hassan, 2026-12-28: "personally only to the GM Finance"), not the meeting chat
         $put = $db->prepare('INSERT INTO chat_messages (room_id, user_id, body, created_at) VALUES (?, ?, ?, ?)');
-        $put->execute([$room, $uid, $text, erp_now()]);
         $sent = [];
         foreach (chat_mom_readers() as $gm) {
             if ($gm === $uid) {
