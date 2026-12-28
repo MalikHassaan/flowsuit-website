@@ -38,6 +38,60 @@ function chat_schema(PDO $db): void
     if (!in_array('sys', array_column($db->query('PRAGMA table_info(chat_rooms)')->fetchAll(), 'name'), true)) {
         $db->exec("ALTER TABLE chat_rooms ADD COLUMN sys TEXT NOT NULL DEFAULT ''");
     }
+    // Scheduled meetings (hassan, 2026-12-28): the ERP schedules them and sends the invite, reminder and Join link;
+    // the call itself runs on Zoom / Google Meet (20-30 people is too many for browser-to-browser calls).
+    $db->exec('CREATE TABLE IF NOT EXISTS chat_meetings (
+        id INTEGER PRIMARY KEY, room_id INTEGER NOT NULL, title TEXT NOT NULL, starts_at TEXT NOT NULL, minutes INTEGER NOT NULL,
+        link TEXT NOT NULL, notes TEXT NOT NULL DEFAULT \'\', created_by INTEGER NOT NULL, created_at TEXT NOT NULL,
+        cancelled_at TEXT, reminded INTEGER NOT NULL DEFAULT 0)');
+    $db->exec('CREATE INDEX IF NOT EXISTS chat_meetings_due ON chat_meetings (reminded, starts_at)');
+    if (!in_array('meet_id', array_column($db->query('PRAGMA table_info(chat_messages)')->fetchAll(), 'name'), true)) {
+        $db->exec('ALTER TABLE chat_messages ADD COLUMN meet_id INTEGER');
+    }
+}
+
+// A meeting as the chat window shows it.
+function chat_meet_out(array $g, array $names): array
+{
+    $end = strtotime($g['starts_at']) + 60 * (int) $g['minutes'];
+    return ['id' => (int) $g['id'], 'room' => (int) $g['room_id'], 'title' => $g['title'], 'starts' => $g['starts_at'], 'ts' => strtotime($g['starts_at']), 'minutes' => (int) $g['minutes'],
+        'link' => $g['link'], 'notes' => $g['notes'], 'by' => (int) $g['created_by'], 'byName' => $names[$g['created_by']] ?? '',
+        'cancelled' => (bool) $g['cancelled_at'], 'over' => $end < time()];
+}
+
+function chat_meet_get(int $id): ?array
+{
+    static $cache = [];
+    if (!array_key_exists($id, $cache)) {
+        $st = erp_db()->prepare('SELECT * FROM chat_meetings WHERE id = ?');
+        $st->execute([$id]);
+        $cache[$id] = $st->fetch() ?: null;
+    }
+    return $cache[$id];
+}
+
+function chat_meet_when(array $g): string
+{
+    $t = strtotime($g['starts_at']);
+    return date('D j M Y, g:i A', $t) . ' (' . (int) $g['minutes'] . ' min)';
+}
+
+// Ten minutes before a meeting, FlowSuit ERP posts a reminder with the Join link in its chat (once).
+function chat_meet_remind(): void
+{
+    $db = erp_db();
+    $st = $db->prepare('SELECT * FROM chat_meetings WHERE reminded = 0 AND cancelled_at IS NULL AND starts_at <= ? AND starts_at >= ?');
+    $st->execute([date('Y-m-d H:i', time() + 600), date('Y-m-d H:i', time() - 1800)]);
+    foreach ($st->fetchAll() as $g) {
+        $up = $db->prepare('UPDATE chat_meetings SET reminded = 1 WHERE id = ? AND reminded = 0');
+        $up->execute([$g['id']]);
+        if ($up->rowCount() !== 1) {
+            continue; // another request posted it
+        }
+        $mins = max(0, (int) ceil((strtotime($g['starts_at']) - time()) / 60));
+        $db->prepare('INSERT INTO chat_messages (room_id, user_id, body, created_at, meet_id) VALUES (?, 0, ?, ?, ?)')
+            ->execute([$g['room_id'], '⏰ ' . ($mins ? 'Starts in ' . $mins . ' minutes' : 'Starting now') . ': ' . $g['title'] . "\nJoin: " . $g['link'], erp_now(), $g['id']]);
+    }
 }
 
 // The system the page is in ('hsec', 'taj'), or '' on plain ERP pages, where every chat and person shows.
@@ -152,7 +206,8 @@ function chat_out(array $m, array $names, bool $withDeleted = false): array
         $file = ['id' => (int) $m['file_id'], 'name' => $m['fname'], 'size' => (int) $m['fsize'], 'image' => isset(CHAT_IMAGES[$ext]),
             'audio' => isset(CHAT_AUDIO[$ext])];
     }
-    return ['id' => (int) $m['id'], 'room' => (int) $m['room_id'], 'uid' => (int) $m['user_id'], 'name' => (int) $m['user_id'] === 0 ? 'FlowSuit ERP' : ($names[$m['user_id']] ?? 'Removed user'),
+    $meet = !empty($m['meet_id']) && ($g = chat_meet_get((int) $m['meet_id'])) ? chat_meet_out($g, $names) : null;
+    return ['meet' => $meet, 'id' => (int) $m['id'], 'room' => (int) $m['room_id'], 'uid' => (int) $m['user_id'], 'name' => (int) $m['user_id'] === 0 ? 'FlowSuit ERP' : ($names[$m['user_id']] ?? 'Removed user'),
         'body' => $m['deleted_at'] && !$withDeleted ? '' : $m['body'], 'file' => $file, 'at' => $m['created_at'], 'del' => (bool) $m['deleted_at']];
 }
 
@@ -211,6 +266,7 @@ function chat_api(string $sub): void
 
     if ($sub === '/poll') {
         att_reminders_maybe();
+        chat_meet_remind();
         // New messages in this person's conversations since the last poll; the first poll only learns where "now" is.
         $after = (int) ($_GET['after'] ?? 0);
         $max = (int) $db->query('SELECT COALESCE(MAX(id), 0) FROM chat_messages')->fetchColumn();
@@ -265,6 +321,23 @@ function chat_api(string $sub): void
         $sigs = array_map(fn($g) => ['id' => (int) $g['id'], 'room' => (int) $g['room_id'], 'from' => (int) $g['from_user'], 'name' => $names[$g['from_user']] ?? '',
             'call' => $g['call'], 'kind' => $g['kind'], 'payload' => $g['payload']], $st->fetchAll());
         chat_json(['last' => $sigs ? end($sigs)['id'] : $after, 'sigs' => $sigs]);
+    }
+
+    if ($sub === '/meetings') {
+        // Meetings in this person's chats (shown in this system): upcoming first, then the last 30 days.
+        $rooms = array_column(chat_rooms_for($uid, $names), null, 'id');
+        $st = $db->prepare('SELECT g.* FROM chat_meetings g JOIN chat_members cm ON cm.room_id = g.room_id AND cm.user_id = ? WHERE g.starts_at >= ? ORDER BY g.starts_at');
+        $st->execute([$uid, date('Y-m-d H:i', time() - 30 * 86400)]);
+        $out = [];
+        foreach ($st->fetchAll() as $g) {
+            if (isset($rooms[$g['room_id']])) {
+                $o = chat_meet_out($g, $names);
+                $o['roomName'] = $rooms[$g['room_id']]['name'];
+                $o['people'] = count($rooms[$g['room_id']]['members']);
+                $out[] = $o;
+            }
+        }
+        chat_json(['meetings' => $out, 'now' => date('Y-m-d H:i')]);
     }
 
     if (preg_match('#^/file/(\d+)$#', $sub, $m)) {
@@ -323,9 +396,77 @@ function chat_api(string $sub): void
         chat_json(['room' => $room]);
     }
 
+    if ($sub === '/meet') {
+        $title = trim(mb_substr((string) ($in['title'] ?? ''), 0, 100));
+        $starts = (string) ($in['starts'] ?? '');
+        // the browser sends the moment it means (ts, seconds), so a laptop on another time zone still gets it right
+        $t = (int) ($in['ts'] ?? 0) ?: (preg_match('/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}$/', $starts) ? strtotime(str_replace('T', ' ', $starts)) : false);
+        $minutes = (int) ($in['minutes'] ?? 0);
+        $link = trim((string) ($in['link'] ?? ''));
+        $notes = trim(mb_substr((string) ($in['notes'] ?? ''), 0, 1000));
+        if ($title === '') {
+            chat_json(['error' => 'Give the meeting a title.'], 400);
+        }
+        if (!$t || $t < time() - 300) {
+            chat_json(['error' => 'Pick a date and time that has not passed yet.'], 400);
+        }
+        if ($minutes < 5 || $minutes > 600) {
+            chat_json(['error' => 'Pick how long the meeting is.'], 400);
+        }
+        if (!preg_match('#^https://[^\s<>"\']{4,500}$#', $link)) {
+            chat_json(['error' => 'Paste the meeting link from Zoom or Google Meet (it starts with https://).'], 400);
+        }
+        $room = (int) ($in['room'] ?? 0);
+        $db->beginTransaction();
+        if ($room) {
+            $st = $db->prepare('SELECT kind FROM chat_rooms WHERE id = ?');
+            $st->execute([$room]);
+            if (!chat_member($room, $uid) || $st->fetchColumn() === 'system') {
+                $db->rollBack();
+                chat_json(['error' => 'Pick the chat or the people to invite.'], 400);
+            }
+        } else {
+            $members = array_values(array_unique(array_filter(array_map('intval', (array) ($in['members'] ?? [])), fn($id) => isset(chat_people()[$id]) && $id !== $uid)));
+            if (!$members) {
+                $db->rollBack();
+                chat_json(['error' => 'Tick at least one person to invite.'], 400);
+            }
+            $db->prepare("INSERT INTO chat_rooms (kind, name, sys, created_by, created_at) VALUES ('group', ?, ?, ?, ?)")->execute([mb_substr('Meeting: ' . $title, 0, 60), chat_sys(), $uid, erp_now()]);
+            $room = (int) $db->lastInsertId();
+            $add = $db->prepare('INSERT INTO chat_members (room_id, user_id) VALUES (?, ?)');
+            foreach (array_merge([$uid], $members) as $id) {
+                $add->execute([$room, $id]);
+            }
+        }
+        $at = date('Y-m-d H:i', $t);
+        $db->prepare('INSERT INTO chat_meetings (room_id, title, starts_at, minutes, link, notes, created_by, created_at, reminded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$room, $title, $at, $minutes, $link, $notes, $uid, erp_now(), $t <= time() + 600 ? 1 : 0]);
+        $mid = (int) $db->lastInsertId();
+        $g = ['starts_at' => $at, 'minutes' => $minutes];
+        $db->prepare('INSERT INTO chat_messages (room_id, user_id, body, created_at, meet_id) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$room, $uid, '📅 Meeting: ' . $title . "\n" . chat_meet_when($g) . "\nJoin: " . $link . ($notes !== '' ? "\n" . $notes : ''), erp_now(), $mid]);
+        $db->commit();
+        chat_json(['room' => $room, 'meeting' => $mid]);
+    }
+
     $room = (int) ($in['room'] ?? 0);
     if (!chat_member($room, $uid)) {
         chat_json(['error' => 'Not in this chat'], 403);
+    }
+
+    if ($sub === '/meetcancel') {
+        // The person who scheduled it, or an admin; the chat is told.
+        $g = chat_meet_get((int) ($in['id'] ?? 0));
+        if (!$g || (int) $g['room_id'] !== $room || $g['cancelled_at']) {
+            chat_json(['error' => 'That meeting is not there any more.'], 400);
+        }
+        if ((int) $g['created_by'] !== $uid && !$me['is_admin']) {
+            chat_json(['error' => 'Only ' . ($names[$g['created_by']] ?? 'the person who scheduled it') . ' or an admin can cancel this meeting.'], 403);
+        }
+        $db->prepare('UPDATE chat_meetings SET cancelled_at = ? WHERE id = ?')->execute([erp_now(), $g['id']]);
+        $db->prepare('INSERT INTO chat_messages (room_id, user_id, body, created_at) VALUES (?, ?, ?, ?)')
+            ->execute([$room, $uid, '❌ Meeting cancelled: ' . $g['title'] . "\n" . chat_meet_when($g), erp_now()]);
+        chat_json(['ok' => true]);
     }
 
     if ($sub === '/send') {
