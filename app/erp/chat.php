@@ -44,6 +44,9 @@ function chat_schema(PDO $db): void
         id INTEGER PRIMARY KEY, room_id INTEGER NOT NULL, title TEXT NOT NULL, starts_at TEXT NOT NULL, minutes INTEGER NOT NULL,
         link TEXT NOT NULL, notes TEXT NOT NULL DEFAULT \'\', created_by INTEGER NOT NULL, created_at TEXT NOT NULL,
         cancelled_at TEXT, reminded INTEGER NOT NULL DEFAULT 0)');
+    if (!in_array('zoom_id', array_column($db->query('PRAGMA table_info(chat_meetings)')->fetchAll(), 'name'), true)) {
+        $db->exec("ALTER TABLE chat_meetings ADD COLUMN zoom_id TEXT NOT NULL DEFAULT ''");
+    }
     $db->exec('CREATE INDEX IF NOT EXISTS chat_meetings_due ON chat_meetings (reminded, starts_at)');
     if (!in_array('meet_id', array_column($db->query('PRAGMA table_info(chat_messages)')->fetchAll(), 'name'), true)) {
         $db->exec('ALTER TABLE chat_messages ADD COLUMN meet_id INTEGER');
@@ -337,7 +340,7 @@ function chat_api(string $sub): void
                 $out[] = $o;
             }
         }
-        chat_json(['meetings' => $out, 'now' => date('Y-m-d H:i')]);
+        chat_json(['meetings' => $out, 'now' => date('Y-m-d H:i'), 'zoom' => function_exists('zoom_ready') && zoom_ready()]);
     }
 
     if (preg_match('#^/file/(\d+)$#', $sub, $m)) {
@@ -413,6 +416,15 @@ function chat_api(string $sub): void
         if ($minutes < 5 || $minutes > 600) {
             chat_json(['error' => 'Pick how long the meeting is.'], 400);
         }
+        $zoomId = '';
+        if ($link === '' && function_exists('zoom_ready') && zoom_ready()) {
+            // no link typed: the ERP makes the Zoom meeting (zoom.php)
+            try {
+                [$link, $zoomId] = zoom_create($title, $t, $minutes, $notes);
+            } catch (Throwable $e) {
+                chat_json(['error' => $e->getMessage() . ' You can also paste a link yourself.'], 400);
+            }
+        }
         if (!preg_match('#^https://[^\s<>"\']{4,500}$#', $link)) {
             chat_json(['error' => 'Paste the meeting link from Zoom or Google Meet (it starts with https://).'], 400);
         }
@@ -423,12 +435,18 @@ function chat_api(string $sub): void
             $st->execute([$room]);
             if (!chat_member($room, $uid) || $st->fetchColumn() === 'system') {
                 $db->rollBack();
+                if ($zoomId !== '') {
+                    zoom_delete($zoomId);
+                }
                 chat_json(['error' => 'Pick the chat or the people to invite.'], 400);
             }
         } else {
             $members = array_values(array_unique(array_filter(array_map('intval', (array) ($in['members'] ?? [])), fn($id) => isset(chat_people()[$id]) && $id !== $uid)));
             if (!$members) {
                 $db->rollBack();
+                if ($zoomId !== '') {
+                    zoom_delete($zoomId);
+                }
                 chat_json(['error' => 'Tick at least one person to invite.'], 400);
             }
             $db->prepare("INSERT INTO chat_rooms (kind, name, sys, created_by, created_at) VALUES ('group', ?, ?, ?, ?)")->execute([mb_substr('Meeting: ' . $title, 0, 60), chat_sys(), $uid, erp_now()]);
@@ -439,8 +457,8 @@ function chat_api(string $sub): void
             }
         }
         $at = date('Y-m-d H:i', $t);
-        $db->prepare('INSERT INTO chat_meetings (room_id, title, starts_at, minutes, link, notes, created_by, created_at, reminded) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-            ->execute([$room, $title, $at, $minutes, $link, $notes, $uid, erp_now(), $t <= time() + 600 ? 1 : 0]);
+        $db->prepare('INSERT INTO chat_meetings (room_id, title, starts_at, minutes, link, notes, created_by, created_at, reminded, zoom_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+            ->execute([$room, $title, $at, $minutes, $link, $notes, $uid, erp_now(), $t <= time() + 600 ? 1 : 0, $zoomId]);
         $mid = (int) $db->lastInsertId();
         $g = ['starts_at' => $at, 'minutes' => $minutes];
         $db->prepare('INSERT INTO chat_messages (room_id, user_id, body, created_at, meet_id) VALUES (?, ?, ?, ?, ?)')
@@ -464,6 +482,9 @@ function chat_api(string $sub): void
             chat_json(['error' => 'Only ' . ($names[$g['created_by']] ?? 'the person who scheduled it') . ' or an admin can cancel this meeting.'], 403);
         }
         $db->prepare('UPDATE chat_meetings SET cancelled_at = ? WHERE id = ?')->execute([erp_now(), $g['id']]);
+        if (($g['zoom_id'] ?? '') !== '' && function_exists('zoom_delete')) {
+            zoom_delete($g['zoom_id']);   // the Zoom meeting goes too
+        }
         $db->prepare('INSERT INTO chat_messages (room_id, user_id, body, created_at) VALUES (?, ?, ?, ?)')
             ->execute([$room, $uid, '❌ Meeting cancelled: ' . $g['title'] . "\n" . chat_meet_when($g), erp_now()]);
         chat_json(['ok' => true]);

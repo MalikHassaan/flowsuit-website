@@ -109,7 +109,7 @@
     if (view !== "room") S.room = view === "list" ? 0 : S.room;
     if (view === "new") { S.group = false; S.picked = {}; }
     if (view === "meetnew") { S.picked = {}; S.meetRoom = room || 0; S.room = 0; }
-    if (view === "meet") Meet.load();
+    if (view === "meet" || view === "meetnew") Meet.load();
     render();
     if (view === "room") {
       if (!S.msgs[S.room]) loadHistory(S.room);
@@ -523,7 +523,7 @@
   // The ERP schedules the meeting in a chat (an existing chat, or a new group of the people ticked), posts the invite,
   // reminds the chat 10 minutes before and shows a Join button. The call itself opens in Zoom / Google Meet.
   var Meet = (function () {
-    var list = null, now = "";
+    var list = null, now = "", zoom = false;
     function pad(n) { return ("0" + n).slice(-2); }
     function dt(s) { if (typeof s === "object" && s.ts) return new Date(s.ts * 1000); var p = String(s).split(/[- :T]/); return new Date(+p[0], p[1] - 1, +p[2], +p[3] || 0, +p[4] || 0); }
     function nice(s) {
@@ -546,7 +546,7 @@
         + (s === "cancelled" || s === "over" ? "" : '<a class="fsc-join" href="' + esc(g.link) + '" target="_blank" rel="noopener noreferrer">Join meeting</a>') + "</div>";
     }
     function load() {
-      return api("/meetings").then(function (j) { list = j.meetings || []; now = j.now; if (S.open && S.view === "meet") render(); })
+      return api("/meetings").then(function (j) { var was = zoom; list = j.meetings || []; now = j.now; zoom = !!j.zoom; if (S.open && (S.view === "meet" || (S.view === "meetnew" && was !== zoom))) render(); })
         .catch(function (x) { list = []; if (S.view === "meet") { render(); err(x.message); } });
     }
     function row(g) {
@@ -574,8 +574,10 @@
         + '<div class="fsc-m2"><label>Date<input class="fsc-field" type="date" data-m="date" value="' + d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + '"></label>'
         + '<label>Time<input class="fsc-field" type="time" data-m="time" value="' + pad(d.getHours()) + ':00"></label></div>'
         + '<label>How long<select class="fsc-field" data-m="minutes">' + [[15, "15 min"], [30, "30 min"], [45, "45 min"], [60, "1 hour"], [90, "1½ hours"], [120, "2 hours"], [180, "3 hours"]].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === 60 ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + "</select></label>"
-        + '<label>Meeting link (Zoom or Google Meet)<input class="fsc-field" data-m="link" placeholder="https://zoom.us/j/… or https://meet.google.com/…"></label>'
-        + '<p class="fsc-note">Create the meeting in Zoom or Google Meet first, copy its link and paste it here.</p>'
+        + (zoom ? '<label>Meeting link (optional)<input class="fsc-field" data-m="link" placeholder="Leave empty: the ERP makes the Zoom meeting"></label>'
+          + '<p class="fsc-note">Leave the link empty and the ERP creates the Zoom meeting and sends its link. Paste a link only to use another meeting (for example Google Meet).</p>'
+          : '<label>Meeting link (Zoom or Google Meet)<input class="fsc-field" data-m="link" placeholder="https://zoom.us/j/… or https://meet.google.com/…"></label>'
+          + '<p class="fsc-note">Create the meeting in Zoom or Google Meet first, copy its link and paste it here.</p>')
         + '<label>Invite<select class="fsc-field fsc-mwho" data-m="room"><option value="0">People I tick below (makes a new group)</option>'
         + groups.map(function (r) { return '<option value="' + r.id + '"' + (r.id === pick ? " selected" : "") + ">" + esc(r.name) + (r.kind === "group" ? " (" + r.members.length + " people)" : "") + "</option>"; }).join("") + "</select></label>"
         + '<div class="fsc-mpeople"' + (pick ? " hidden" : "") + '><input class="fsc-field fsc-find" placeholder="Search people"><div class="fsc-list fsc-people">'
@@ -593,7 +595,7 @@
       var body = { title: v("title"), starts: v("date") + "T" + v("time"), ts: Math.round(when.getTime() / 1000), minutes: +v("minutes"), link: v("link"), notes: v("notes") };
       if (!body.title) return err("Give the meeting a title.");
       if (!v("date") || !v("time")) return err("Pick the date and time.");
-      if (!/^https:\/\//.test(body.link)) return err("Paste the meeting link from Zoom or Google Meet (it starts with https://).");
+      if (!(zoom && !body.link) && !/^https:\/\//.test(body.link)) return err("Paste the meeting link from Zoom or Google Meet (it starts with https://).");
       if (room) body.room = room; else if (!ids.length) return err("Tick at least one person, or pick a chat to invite."); else body.members = ids;
       btn.disabled = true;
       api("/meet", body).then(function (j) { list = null; return poll().then(function () { show("room", j.room); }); })
