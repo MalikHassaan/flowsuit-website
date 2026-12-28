@@ -133,3 +133,28 @@ html:has(#frm) .drawer{padding-bottom:150px!important}
 #fs-chat .fsc-toast .fsc-tx{font-style:normal;font-size:18px;color:#94a3b8;padding:0 2px}
 /* room under the last row so the chat button never sits on an amount (hassan, 2026-12-16) */
 main#main{padding-bottom:110px!important}
+
+#fs-chat .fsc-mtg{display:inline-flex;align-items:center;gap:4px;margin-right:6px;background:#13304f}
+#fs-chat .fsc-meet{border:1px solid #cfe0f1;border-left:4px solid #1F6FB8;border-radius:8px;background:#f5f9fd;padding:8px 10px;margin:2px 0;color:#0f172a}
+#fs-chat .fsc-meet.is-cancelled,#fs-chat .fsc-meet.is-over{border-left-color:#94a3b8;opacity:.8}
+#fs-chat .fsc-meet.is-live{border-left-color:#0f997b}
+#fs-chat .fsc-mhd{display:flex;align-items:center;gap:6px}
+#fs-chat .fsc-mhd b{flex:1}
+#fs-chat .fsc-mhd em,#fs-chat .fsc-mact em{font-style:normal;font-size:11px;font-weight:600;color:#475569}
+#fs-chat .fsc-meet.is-live .fsc-mhd em{color:#0f997b}
+#fs-chat .fsc-meet p{margin:4px 0}
+#fs-chat .fsc-mrem{font-weight:600;color:#b45309}
+#fs-chat .fsc-join{display:inline-block;margin-top:4px;padding:6px 14px;border-radius:999px;background:#0f997b;color:#fff !important;font-weight:600;text-decoration:none}
+#fs-chat .fsc-mlist h3{margin:12px 16px 4px;font-size:13px;color:#475569}
+#fs-chat .fsc-mrow{display:flex;justify-content:space-between;gap:8px;padding:8px 16px;border-bottom:1px solid #eef2f7}
+#fs-chat .fsc-mrow small{display:block;color:#64748b;font-size:12px}
+#fs-chat .fsc-mrow.is-cancelled b{text-decoration:line-through;color:#64748b}
+#fs-chat .fsc-mact{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+#fs-chat .fsc-mact .fsc-join{margin:0;padding:4px 12px}
+#fs-chat .fsc-mact button{border:0;background:none;color:#1F6FB8;font-size:12px;padding:0;cursor:pointer}
+#fs-chat .fsc-mform{overflow:auto;flex:1;padding-bottom:8px}
+#fs-chat .fsc-mform>label,#fs-chat .fsc-m2>label{display:block;margin:8px 0 0;padding:0 16px;font-size:12px;font-weight:600;color:#334155}
+#fs-chat .fsc-mform>label .fsc-field,#fs-chat .fsc-m2>label .fsc-field{margin:4px 0 0;width:100%;box-sizing:border-box;font-weight:400}
+#fs-chat .fsc-m2{display:flex}
+#fs-chat .fsc-m2>label{flex:1}
+#fs-chat .fsc-mpeople .fsc-people{max-height:200px;overflow:auto}

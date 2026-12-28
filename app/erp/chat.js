@@ -108,6 +108,8 @@
     if (room) S.room = room;
     if (view !== "room") S.room = view === "list" ? 0 : S.room;
     if (view === "new") { S.group = false; S.picked = {}; }
+    if (view === "meetnew") { S.picked = {}; S.meetRoom = room || 0; S.room = 0; }
+    if (view === "meet") Meet.load();
     render();
     if (view === "room") {
       if (!S.msgs[S.room]) loadHistory(S.room);
@@ -125,8 +127,10 @@
     if (!S.open) return;
     if (S.view === "room" && roomById(S.room)) return renderRoom();
     if (S.view === "new") return renderNew();
+    if (S.view === "meet") return Meet.list();
+    if (S.view === "meetnew") return Meet.form();
     S.view = "list";
-    var h = head("Staff chat", false, '<button type="button" class="fsc-new" data-act="new">+ New</button>')
+    var h = head("Staff chat", false, '<button type="button" class="fsc-new fsc-mtg" data-act="meet" title="Scheduled meetings">' + ICON.cal + ' Meetings</button><button type="button" class="fsc-new" data-act="new">+ New</button>')
       + '<p class="fsc-note">Messages and files are kept and can be seen by the admin.</p><div class="fsc-list">';
     if (!S.rooms.length) h += '<p class="fsc-empty">No conversations yet. Press <b>+ New</b> to message a colleague or start a group.</p>';
     S.rooms.forEach(function (r) {
@@ -167,6 +171,7 @@
     var calls = r.kind === "dm" && window.RTCPeerConnection && navigator.mediaDevices
       ? '<button type="button" class="fsc-icon" data-act="call" data-video="0" title="Voice call" aria-label="Voice call">' + ICON.phone + '</button>'
         + '<button type="button" class="fsc-icon" data-act="call" data-video="1" title="Video call" aria-label="Video call">' + ICON.video + "</button>" : "";
+    if (r.kind !== "system") calls = '<button type="button" class="fsc-icon" data-act="meetnew" data-mroom="' + r.id + '" title="Schedule a meeting with this chat" aria-label="Schedule a meeting">' + ICON.cal + "</button>" + calls;
     var h = head(esc(r.name) + "<small>" + sub + "</small>", true, calls) + '<div class="fsc-msgs">';
     if (!list) h += '<p class="fsc-empty">Loading…</p>';
     else {
@@ -188,7 +193,8 @@
               ? '<a class="fsc-img" href="' + url + '" target="_blank" rel="noopener"><img src="' + url + '" alt="' + esc(m.file.name) + '" loading="lazy"></a>'
               : '<a class="fsc-file" href="' + url + '?dl=1"><span>📎</span><span><b>' + esc(m.file.name) + "</b><small>" + size(m.file.size) + "</small></span></a>";
           }
-          if (m.body) h += "<p>" + text(m.body) + "</p>";
+          if (m.meet) h += Meet.card(m.meet, m.uid === 0);
+          else if (m.body) h += "<p>" + text(m.body) + "</p>";
         }
         h += '<small class="fsc-time">' + (mine && !m.del ? '<button type="button" data-del="' + m.id + '">Delete ·</button> ' : "") + when(m.at) + (mine && !m.del ? tick(m.id, r) : "") + "</small></div>";
       });
@@ -222,6 +228,7 @@
   }
   var ICON = {
     phone: '<svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.5 19.5 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7c.1 1 .4 1.9.7 2.8a2 2 0 0 1-.5 2.1L8 9.9a16 16 0 0 0 6 6l1.3-1.3a2 2 0 0 1 2.1-.4c.9.3 1.8.6 2.8.7a2 2 0 0 1 1.7 2z"/></svg>',
+    cal: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>',
     video: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M23 7l-7 5 7 5V7z"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>'
   };
 
@@ -332,6 +339,10 @@
     if (act === "close") return toggle(false);
     if (act === "back") return show("list");
     if (act === "new") return show("new");
+    if (act === "meet") return show("meet");
+    if (act === "meetnew") return show("meetnew", +(t.getAttribute("data-mroom") || 0));
+    if (act === "mkmeet") return Meet.save(t);
+    if (act === "meetcancel") return Meet.cancel(t);
     if (act === "mode") { S.group = t.getAttribute("data-g") === "1"; S.picked = {}; return renderNew(); }
     if (act === "send") return send();
     if (act === "call") return Call.start(S.room, t.getAttribute("data-video") === "1");
@@ -374,6 +385,7 @@
 
   function onChange(e) {
     if (e.target.matches(".fsc-people input[type=checkbox]")) S.picked[e.target.value] = e.target.checked;
+    if (e.target.matches(".fsc-mwho")) { var pp = panel.querySelector(".fsc-mpeople"); if (pp) pp.hidden = e.target.value !== "0"; }
     if (e.target.matches(".fsc-pick")) {
       var f = e.target.files[0];
       e.target.value = "";
@@ -506,6 +518,95 @@
       } catch (x) {}
     });
   }
+
+  // ---- Scheduled meetings (hassan, 2026-12-28) ----
+  // The ERP schedules the meeting in a chat (an existing chat, or a new group of the people ticked), posts the invite,
+  // reminds the chat 10 minutes before and shows a Join button. The call itself opens in Zoom / Google Meet.
+  var Meet = (function () {
+    var list = null, now = "";
+    function pad(n) { return ("0" + n).slice(-2); }
+    function dt(s) { if (typeof s === "object" && s.ts) return new Date(s.ts * 1000); var p = String(s).split(/[- :T]/); return new Date(+p[0], p[1] - 1, +p[2], +p[3] || 0, +p[4] || 0); }
+    function nice(s) {
+      var d = dt(s), h = d.getHours(), ap = h < 12 ? "AM" : "PM";
+      return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" }) + ", " + ((h % 12) || 12) + ":" + pad(d.getMinutes()) + " " + ap;
+    }
+    function state(g) {
+      if (g.cancelled) return "cancelled";
+      var st = dt(g).getTime(), t = Date.now();
+      if (t > st + g.minutes * 60000) return "over";
+      if (t >= st - 15 * 60000) return "live";
+      return "soon";
+    }
+    function card(g, reminder) {
+      var s = state(g), tag = { cancelled: "Cancelled", over: "Ended", live: "Join now", soon: "Upcoming" }[s];
+      return '<div class="fsc-meet is-' + s + '"><div class="fsc-mhd">' + ICON.cal + "<b>" + esc(g.title) + '</b><em>' + tag + "</em></div>"
+        + (reminder ? '<p class="fsc-mrem">⏰ Reminder: this meeting starts soon.</p>' : "")
+        + "<p>" + esc(nice(g)) + " · " + g.minutes + " min" + (g.byName ? "<br><small>Scheduled by " + esc(g.byName) + "</small>" : "") + "</p>"
+        + (g.notes ? "<p>" + text(g.notes) + "</p>" : "")
+        + (s === "cancelled" || s === "over" ? "" : '<a class="fsc-join" href="' + esc(g.link) + '" target="_blank" rel="noopener noreferrer">Join meeting</a>') + "</div>";
+    }
+    function load() {
+      return api("/meetings").then(function (j) { list = j.meetings || []; now = j.now; if (S.open && S.view === "meet") render(); })
+        .catch(function (x) { list = []; if (S.view === "meet") { render(); err(x.message); } });
+    }
+    function row(g) {
+      var s = state(g), mine = g.by === C.uid || C.admin;
+      return '<div class="fsc-mrow is-' + s + '"><div><b>' + esc(g.title) + "</b><small>" + esc(nice(g)) + " · " + g.minutes + " min</small><small>" + esc(g.roomName) + " · " + g.people + " people</small></div>"
+        + '<div class="fsc-mact">' + (s === "cancelled" ? "<em>Cancelled</em>" : s === "over" ? "<em>Ended</em>"
+          : '<a class="fsc-join" href="' + esc(g.link) + '" target="_blank" rel="noopener noreferrer">Join</a>' + (mine ? '<button type="button" data-act="meetcancel" data-mid="' + g.id + '" data-mroom="' + g.room + '">Cancel</button>' : ""))
+        + '<button type="button" data-room="' + g.room + '">Open chat</button></div></div>';
+    }
+    function listView() {
+      var h = head("Meetings", true, '<button type="button" class="fsc-new" data-act="meetnew">+ Schedule</button>') + '<p class="fsc-err" hidden></p><div class="fsc-list fsc-mlist">';
+      if (!list) h += '<p class="fsc-empty">Loading…</p>';
+      else {
+        var up = list.filter(function (g) { var s = state(g); return s === "soon" || s === "live"; }), past = list.filter(function (g) { var s = state(g); return s !== "soon" && s !== "live"; }).reverse();
+        h += "<h3>Upcoming</h3>" + (up.length ? up.map(row).join("") : '<p class="fsc-empty">No meetings scheduled. Press <b>+ Schedule</b>.</p>');
+        if (past.length) h += "<h3>Earlier (last 30 days)</h3>" + past.map(row).join("");
+      }
+      panel.innerHTML = h + "</div>";
+    }
+    function form() {
+      var d = new Date(Date.now() + 3600000); d.setMinutes(0);
+      var groups = S.rooms.filter(function (r) { return r.kind === "group" || r.kind === "dm"; }), pick = S.meetRoom;
+      var h = head("Schedule a meeting", true) + '<div class="fsc-mform">'
+        + '<label>Title<input class="fsc-field" data-m="title" maxlength="100" placeholder="e.g. Monthly accounts review"></label>'
+        + '<div class="fsc-m2"><label>Date<input class="fsc-field" type="date" data-m="date" value="' + d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) + '"></label>'
+        + '<label>Time<input class="fsc-field" type="time" data-m="time" value="' + pad(d.getHours()) + ':00"></label></div>'
+        + '<label>How long<select class="fsc-field" data-m="minutes">' + [[15, "15 min"], [30, "30 min"], [45, "45 min"], [60, "1 hour"], [90, "1½ hours"], [120, "2 hours"], [180, "3 hours"]].map(function (o) { return '<option value="' + o[0] + '"' + (o[0] === 60 ? " selected" : "") + ">" + o[1] + "</option>"; }).join("") + "</select></label>"
+        + '<label>Meeting link (Zoom or Google Meet)<input class="fsc-field" data-m="link" placeholder="https://zoom.us/j/… or https://meet.google.com/…"></label>'
+        + '<p class="fsc-note">Create the meeting in Zoom or Google Meet first, copy its link and paste it here.</p>'
+        + '<label>Invite<select class="fsc-field fsc-mwho" data-m="room"><option value="0">People I tick below (makes a new group)</option>'
+        + groups.map(function (r) { return '<option value="' + r.id + '"' + (r.id === pick ? " selected" : "") + ">" + esc(r.name) + (r.kind === "group" ? " (" + r.members.length + " people)" : "") + "</option>"; }).join("") + "</select></label>"
+        + '<div class="fsc-mpeople"' + (pick ? " hidden" : "") + '><input class="fsc-field fsc-find" placeholder="Search people"><div class="fsc-list fsc-people">'
+        + S.people.map(function (p) { return '<label class="fsc-row" data-name="' + esc(p.name.toLowerCase()) + '"><input type="checkbox" value="' + p.id + '"><i class="fsc-av"' + hue(p.name) + ">" + initial(p.name) + '</i><span class="fsc-meta"><b>' + esc(p.name) + "</b></span></label>"; }).join("")
+        + "</div></div>"
+        + '<label>Agenda or notes (optional)<textarea class="fsc-field" data-m="notes" rows="2" maxlength="1000"></textarea></label></div>'
+        + '<div class="fsc-foot"><p class="fsc-err" hidden></p><button type="button" class="fsc-btn" data-act="mkmeet">Schedule and send invite</button></div>';
+      panel.innerHTML = h;
+      var t = panel.querySelector('[data-m="title"]'); if (t) t.focus();
+    }
+    function v(k) { var x = panel.querySelector('[data-m="' + k + '"]'); return x ? x.value.trim() : ""; }
+    function save(btn) {
+      var room = +v("room"), ids = Object.keys(S.picked).filter(function (k) { return S.picked[k]; }).map(Number);
+      var when = dt(v("date") + " " + v("time"));
+      var body = { title: v("title"), starts: v("date") + "T" + v("time"), ts: Math.round(when.getTime() / 1000), minutes: +v("minutes"), link: v("link"), notes: v("notes") };
+      if (!body.title) return err("Give the meeting a title.");
+      if (!v("date") || !v("time")) return err("Pick the date and time.");
+      if (!/^https:\/\//.test(body.link)) return err("Paste the meeting link from Zoom or Google Meet (it starts with https://).");
+      if (room) body.room = room; else if (!ids.length) return err("Tick at least one person, or pick a chat to invite."); else body.members = ids;
+      btn.disabled = true;
+      api("/meet", body).then(function (j) { list = null; return poll().then(function () { show("room", j.room); }); })
+        .catch(function (x) { btn.disabled = false; err(x.message); });
+    }
+    function cancel(btn) {
+      if (!confirm("Cancel this meeting? Everyone in its chat is told.")) return;
+      btn.disabled = true;
+      api("/meetcancel", { room: +btn.getAttribute("data-mroom"), id: +btn.getAttribute("data-mid") }).then(function () { return load(); }).then(function () { poll(); })
+        .catch(function (x) { btn.disabled = false; err(x.message); });
+    }
+    return { card: card, load: load, list: listView, form: form, save: save, cancel: cancel };
+  })();
 
   // ---- Checking for new messages ----
   function poll() {
