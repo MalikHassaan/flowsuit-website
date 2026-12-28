@@ -158,3 +158,8 @@ main#main{padding-bottom:110px!important}
 #fs-chat .fsc-m2{display:flex}
 #fs-chat .fsc-m2>label{flex:1}
 #fs-chat .fsc-mpeople .fsc-people{max-height:200px;overflow:auto}
+#fs-chat .fsc-mwho{margin:4px 0 0;color:#475569}
+#fs-chat .fsc-mrow .fsc-mwho{margin:2px 0 0}
+#fs-chat .fsc-mrow>div:first-child{flex:1;min-width:0}
+#fs-chat .fsc-mact a{font-size:12px;color:#1F6FB8}
+#fs-chat .fsc-matt{max-height:180px;overflow:auto;flex:none}

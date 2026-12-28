@@ -110,6 +110,7 @@
     if (view === "new") { S.group = false; S.picked = {}; }
     if (view === "meetnew") { S.picked = {}; S.meetRoom = room || 0; S.room = 0; }
     if (view === "meet" || view === "meetnew") Meet.load();
+    if (view === "mom") { S.momId = room; S.room = 0; }
     render();
     if (view === "room") {
       if (!S.msgs[S.room]) loadHistory(S.room);
@@ -129,6 +130,7 @@
     if (S.view === "new") return renderNew();
     if (S.view === "meet") return Meet.list();
     if (S.view === "meetnew") return Meet.form();
+    if (S.view === "mom") return Meet.momForm();
     S.view = "list";
     var h = head("Staff chat", false, '<button type="button" class="fsc-new fsc-mtg" data-act="meet" title="Scheduled meetings">' + ICON.cal + ' Meetings</button><button type="button" class="fsc-new" data-act="new">+ New</button>')
       + '<p class="fsc-note">Messages and files are kept and can be seen by the admin.</p><div class="fsc-list">';
@@ -343,6 +345,8 @@
     if (act === "meetnew") return show("meetnew", +(t.getAttribute("data-mroom") || 0));
     if (act === "mkmeet") return Meet.save(t);
     if (act === "meetcancel") return Meet.cancel(t);
+    if (act === "mom") { S.view = "mom"; S.momId = +t.getAttribute("data-mid"); S.room = 0; return render(); }
+    if (act === "savemom") return Meet.saveMom(t);
     if (act === "mode") { S.group = t.getAttribute("data-g") === "1"; S.picked = {}; return renderNew(); }
     if (act === "send") return send();
     if (act === "call") return Call.start(S.room, t.getAttribute("data-video") === "1");
@@ -542,8 +546,41 @@
       return '<div class="fsc-meet is-' + s + '"><div class="fsc-mhd">' + ICON.cal + "<b>" + esc(g.title) + '</b><em>' + tag + "</em></div>"
         + (reminder ? '<p class="fsc-mrem">⏰ Reminder: this meeting starts soon.</p>' : "")
         + "<p>" + esc(nice(g)) + " · " + g.minutes + " min" + (g.byName ? "<br><small>Scheduled by " + esc(g.byName) + "</small>" : "") + "</p>"
+        + who(g)
         + (g.notes ? "<p>" + text(g.notes) + "</p>" : "")
         + (s === "cancelled" || s === "over" ? "" : '<a class="fsc-join" href="' + esc(g.link) + '" target="_blank" rel="noopener noreferrer">Join meeting</a>') + "</div>";
+    }
+    function who(g) {
+      var n = (g.invited || []).map(function (p) { return p[1]; });
+      if (!n.length) return "";
+      return '<p class="fsc-mwho"><small><b>Participants (' + n.length + "):</b> " + esc(n.slice(0, 8).join(", ")) + (n.length > 8 ? " and " + (n.length - 8) + " more" : "") + "</small></p>";
+    }
+    function byId(id) { return (list || []).filter(function (g) { return g.id === id; })[0]; }
+    function momForm() {
+      var g = byId(S.momId);
+      if (!g) { load().then(function () { if (S.view === "mom") render(); }); panel.innerHTML = head("Minutes of meeting", true) + '<p class="fsc-empty">Loading…</p>'; return; }
+      var h = head("Minutes of meeting", true) + '<div class="fsc-mform"><p class="fsc-note"><b>' + esc(g.title) + "</b><br>" + esc(nice(g)) + " · " + g.minutes + " min</p>"
+        + '<label>Who attended? (untick those who did not join)</label><div class="fsc-list fsc-matt">'
+        + (g.invited || []).map(function (p) { return '<label class="fsc-row"><input type="checkbox" data-att value="' + p[0] + '" checked><i class="fsc-av"' + hue(p[1]) + ">" + initial(p[1]) + '</i><span class="fsc-meta"><b>' + esc(p[1]) + "</b></span></label>"; }).join("") + "</div>"
+        + '<label>Discussion<textarea class="fsc-field" data-m="discussion" rows="4" maxlength="6000" placeholder="Points discussed"></textarea></label>'
+        + '<label>Decisions<textarea class="fsc-field" data-m="decisions" rows="3" maxlength="6000" placeholder="What was decided"></textarea></label>'
+        + '<label>Action items<textarea class="fsc-field" data-m="actions" rows="3" maxlength="6000" placeholder="One per line: who – what – by when"></textarea></label></div>'
+        + '<div class="fsc-foot"><p class="fsc-err" hidden></p><button type="button" class="fsc-btn" data-act="savemom" data-mid="' + g.id + '" data-mroom="' + g.room + '">' + (g.hasMom ? "Save correction and send to GM Finance" : "Save and send to GM Finance") + "</button></div>";
+      panel.innerHTML = h;
+    }
+    function saveMom(btn) {
+      var att = Array.prototype.map.call(panel.querySelectorAll("[data-att]:checked"), function (x) { return +x.value; });
+      var body = { room: +btn.getAttribute("data-mroom"), id: +btn.getAttribute("data-mid"), attended: att, discussion: v("discussion"), decisions: v("decisions"), actions: v("actions") };
+      if (!body.discussion && !body.decisions && !body.actions) return err("Write the discussion, decisions or action items.");
+      btn.disabled = true;
+      api("/minutes", body).then(function (j) {
+        list = null;
+        return poll().then(function () {
+          show("room", body.room);
+          if (j.sentTo && j.sentTo.length) setTimeout(function () { alert("Minutes saved and sent to " + j.sentTo.join(", ") + "."); }, 50);
+          else setTimeout(function () { alert("Minutes saved in the meeting chat. Nobody is set as Group GM Finance (Users and access › HSEC voucher role), so they were not sent anywhere else."); }, 50);
+        });
+      }).catch(function (x) { btn.disabled = false; err(x.message); });
     }
     function load() {
       return api("/meetings").then(function (j) { var was = zoom; list = j.meetings || []; now = j.now; zoom = !!j.zoom; if (S.open && (S.view === "meet" || (S.view === "meetnew" && was !== zoom))) render(); })
@@ -551,8 +588,10 @@
     }
     function row(g) {
       var s = state(g), mine = g.by === C.uid || C.admin;
-      return '<div class="fsc-mrow is-' + s + '"><div><b>' + esc(g.title) + "</b><small>" + esc(nice(g)) + " · " + g.minutes + " min</small><small>" + esc(g.roomName) + " · " + g.people + " people</small></div>"
-        + '<div class="fsc-mact">' + (s === "cancelled" ? "<em>Cancelled</em>" : s === "over" ? "<em>Ended</em>"
+      return '<div class="fsc-mrow is-' + s + '"><div><b>' + esc(g.title) + "</b><small>" + esc(nice(g)) + " · " + g.minutes + " min</small><small>" + esc(g.roomName) + " · " + g.people + " people</small>" + who(g) + "</div>"
+        + '<div class="fsc-mact">' + (g.hasMom ? '<a href="' + C.api + "/mom/" + g.id + '" target="_blank" rel="noopener">View minutes</a>' : "")
+        + (!g.cancelled && g.started && mine ? '<button type="button" data-act="mom" data-mid="' + g.id + '">' + (g.hasMom ? "Correct minutes" : "Write minutes") + "</button>" : "")
+        + (s === "cancelled" ? "<em>Cancelled</em>" : s === "over" ? "<em>Ended</em>"
           : '<a class="fsc-join" href="' + esc(g.link) + '" target="_blank" rel="noopener noreferrer">Join</a>' + (mine ? '<button type="button" data-act="meetcancel" data-mid="' + g.id + '" data-mroom="' + g.room + '">Cancel</button>' : ""))
         + '<button type="button" data-room="' + g.room + '">Open chat</button></div></div>';
     }
@@ -607,7 +646,7 @@
       api("/meetcancel", { room: +btn.getAttribute("data-mroom"), id: +btn.getAttribute("data-mid") }).then(function () { return load(); }).then(function () { poll(); })
         .catch(function (x) { btn.disabled = false; err(x.message); });
     }
-    return { card: card, load: load, list: listView, form: form, save: save, cancel: cancel };
+    return { card: card, load: load, list: listView, form: form, save: save, cancel: cancel, momForm: momForm, saveMom: saveMom };
   })();
 
   // ---- Checking for new messages ----

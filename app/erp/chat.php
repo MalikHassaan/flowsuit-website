@@ -47,6 +47,10 @@ function chat_schema(PDO $db): void
     if (!in_array('zoom_id', array_column($db->query('PRAGMA table_info(chat_meetings)')->fetchAll(), 'name'), true)) {
         $db->exec("ALTER TABLE chat_meetings ADD COLUMN zoom_id TEXT NOT NULL DEFAULT ''");
     }
+    // Minutes of meeting written after it (hassan, 2026-12-28: "make minutes of meeting and send it to the GM Finance").
+    if (!in_array('mom', array_column($db->query('PRAGMA table_info(chat_meetings)')->fetchAll(), 'name'), true)) {
+        $db->exec("ALTER TABLE chat_meetings ADD COLUMN mom TEXT NOT NULL DEFAULT ''");
+    }
     $db->exec('CREATE INDEX IF NOT EXISTS chat_meetings_due ON chat_meetings (reminded, starts_at)');
     if (!in_array('meet_id', array_column($db->query('PRAGMA table_info(chat_messages)')->fetchAll(), 'name'), true)) {
         $db->exec('ALTER TABLE chat_messages ADD COLUMN meet_id INTEGER');
@@ -59,7 +63,75 @@ function chat_meet_out(array $g, array $names): array
     $end = strtotime($g['starts_at']) + 60 * (int) $g['minutes'];
     return ['id' => (int) $g['id'], 'room' => (int) $g['room_id'], 'title' => $g['title'], 'starts' => $g['starts_at'], 'ts' => strtotime($g['starts_at']), 'minutes' => (int) $g['minutes'],
         'link' => $g['link'], 'notes' => $g['notes'], 'by' => (int) $g['created_by'], 'byName' => $names[$g['created_by']] ?? '',
-        'cancelled' => (bool) $g['cancelled_at'], 'over' => $end < time()];
+        'cancelled' => (bool) $g['cancelled_at'], 'over' => $end < time(), 'started' => strtotime($g['starts_at']) <= time(),
+        'invited' => chat_meet_people((int) $g['room_id'], $names), 'hasMom' => ($g['mom'] ?? '') !== ''];
+}
+
+// Everyone in the meeting's chat: [[id, name], ...].
+function chat_meet_people(int $room, array $names): array
+{
+    static $cache = [];
+    if (!isset($cache[$room])) {
+        $st = erp_db()->prepare('SELECT user_id FROM chat_members WHERE room_id = ?');
+        $st->execute([$room]);
+        $cache[$room] = array_map(fn($id) => [(int) $id, $names[$id] ?? 'Removed user'], $st->fetchAll(PDO::FETCH_COLUMN));
+        usort($cache[$room], fn($a, $b) => strcasecmp($a[1], $b[1]));
+    }
+    return $cache[$room];
+}
+
+// Minutes as plain text, for the chat message to the meeting and to the GM Finance.
+function chat_mom_text(array $g, array $mom, array $names): string
+{
+    $att = array_map(fn($id) => $names[$id] ?? '?', $mom['attended'] ?? []);
+    $abs = array_map(fn($id) => $names[$id] ?? '?', $mom['absent'] ?? []);
+    $t = '📝 Minutes of meeting: ' . $g['title'] . "\n" . chat_meet_when($g) . "\nChaired / scheduled by: " . ($names[$g['created_by']] ?? '')
+        . "\nAttended (" . count($att) . '): ' . implode(', ', $att) . ($abs ? "\nAbsent (" . count($abs) . '): ' . implode(', ', $abs) : '');
+    foreach (['discussion' => 'Discussion', 'decisions' => 'Decisions', 'actions' => 'Action items (who, what, by when)'] as $k => $l) {
+        if (trim((string) ($mom[$k] ?? '')) !== '') {
+            $t .= "\n\n" . $l . ":\n" . trim($mom[$k]);
+        }
+    }
+    $host = preg_replace('/[^A-Za-z0-9.:-]/', '', (string) ($_SERVER['HTTP_HOST'] ?? 'flowsuit.net'));
+    return $t . "\n\nPrintable copy: https://" . $host . erp_slot_base() . '/chat/api/mom/' . (int) $g['id'];
+}
+
+// The printable minutes (members of the meeting's chat and admins).
+function chat_mom_page(int $id, array $me): void
+{
+    $g = chat_meet_get($id);
+    if (!$g || $g['mom'] === '' || (!chat_member((int) $g['room_id'], (int) $me['id']) && !$me['is_admin'] && !chat_mom_reader((int) $me['id']))) {
+        http_response_code(404);
+        exit('Not found');
+    }
+    $names = chat_names();
+    $mom = json_decode($g['mom'], true) ?: [];
+    $h = fn($s) => htmlspecialchars((string) $s, ENT_QUOTES);
+    $list = fn(array $ids) => $h(implode(', ', array_map(fn($i) => $names[$i] ?? '?', $ids)) ?: '—');
+    $blk = fn($k, $l) => trim((string) ($mom[$k] ?? '')) === '' ? '' : '<h2>' . $l . '</h2><p>' . nl2br($h(trim($mom[$k]))) . '</p>';
+    header('Content-Type: text/html; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo '<!doctype html><html><head><meta charset="utf-8"><title>Minutes: ' . $h($g['title']) . '</title><style>'
+        . 'body{font:14px/1.5 "Segoe UI",Arial,sans-serif;color:#111;max-width:800px;margin:30px auto;padding:0 20px}h1{font-size:22px;margin:0 0 4px}'
+        . 'h2{font-size:15px;margin:18px 0 4px;border-bottom:1px solid #ccc;padding-bottom:2px}table{border-collapse:collapse;width:100%}td{padding:4px 8px;border:1px solid #ccc;vertical-align:top}'
+        . 'td:first-child{width:170px;font-weight:600;background:#f5f7fa}.bar{margin-bottom:16px}@media print{.bar{display:none}}</style></head><body>'
+        . '<div class="bar"><button onclick="print()">Print / Save as PDF</button></div><h1>Minutes of meeting</h1><table>'
+        . '<tr><td>Meeting</td><td>' . $h($g['title']) . '</td></tr><tr><td>Date and time</td><td>' . $h(chat_meet_when($g)) . '</td></tr>'
+        . '<tr><td>Scheduled by</td><td>' . $h($names[$g['created_by']] ?? '') . '</td></tr><tr><td>Attended</td><td>' . $list($mom['attended'] ?? []) . '</td></tr>'
+        . '<tr><td>Absent</td><td>' . $list($mom['absent'] ?? []) . '</td></tr><tr><td>Minutes written by</td><td>' . $h(($names[$mom['by'] ?? 0] ?? '') . ', ' . ($mom['at'] ?? '')) . '</td></tr></table>'
+        . $blk('discussion', 'Discussion') . $blk('decisions', 'Decisions') . $blk('actions', 'Action items (who, what, by when)') . '</body></html>';
+    exit;
+}
+
+// The Group GM Finance (Users and access › HSEC voucher role) receives every minutes of meeting.
+function chat_mom_readers(): array
+{
+    return array_map('intval', erp_db()->query("SELECT id FROM users WHERE active = 1 AND hsec_jv = 'gmf'")->fetchAll(PDO::FETCH_COLUMN));
+}
+
+function chat_mom_reader(int $uid): bool
+{
+    return in_array($uid, chat_mom_readers(), true);
 }
 
 function chat_meet_get(int $id): ?array
@@ -343,6 +415,10 @@ function chat_api(string $sub): void
         chat_json(['meetings' => $out, 'now' => date('Y-m-d H:i'), 'zoom' => function_exists('zoom_ready') && zoom_ready()]);
     }
 
+    if (preg_match('#^/mom/(\d+)$#', $sub, $m)) {
+        chat_mom_page((int) $m[1], $me);
+    }
+
     if (preg_match('#^/file/(\d+)$#', $sub, $m)) {
         chat_send_file((int) $m[1], $me);
     }
@@ -470,6 +546,58 @@ function chat_api(string $sub): void
     $room = (int) ($in['room'] ?? 0);
     if (!chat_member($room, $uid)) {
         chat_json(['error' => 'Not in this chat'], 403);
+    }
+
+    if ($sub === '/minutes') {
+        // After the meeting: the person who scheduled it (or an admin) writes the minutes; they go to the meeting's
+        // chat and, one to one, to the Group GM Finance.
+        $g = chat_meet_get((int) ($in['id'] ?? 0));
+        if (!$g || (int) $g['room_id'] !== $room || $g['cancelled_at']) {
+            chat_json(['error' => 'That meeting is not there any more.'], 400);
+        }
+        if ((int) $g['created_by'] !== $uid && !$me['is_admin']) {
+            chat_json(['error' => 'Only ' . ($names[$g['created_by']] ?? 'the person who scheduled it') . ' or an admin can write the minutes.'], 403);
+        }
+        if (strtotime($g['starts_at']) > time()) {
+            chat_json(['error' => 'Minutes can be written once the meeting has started.'], 400);
+        }
+        $ids = array_column(chat_meet_people($room, $names), 0);
+        $att = array_values(array_intersect($ids, array_map('intval', (array) ($in['attended'] ?? []))));
+        $mom = ['attended' => $att, 'absent' => array_values(array_diff($ids, $att)), 'by' => $uid, 'at' => erp_now()];
+        foreach (['discussion', 'decisions', 'actions'] as $k) {
+            $mom[$k] = trim(mb_substr((string) ($in[$k] ?? ''), 0, 6000));
+        }
+        if ($mom['discussion'] === '' && $mom['decisions'] === '' && $mom['actions'] === '') {
+            chat_json(['error' => 'Write the discussion, decisions or action items.'], 400);
+        }
+        $again = $g['mom'] !== '';
+        $db->beginTransaction();
+        $db->prepare('UPDATE chat_meetings SET mom = ? WHERE id = ?')->execute([json_encode($mom, JSON_UNESCAPED_UNICODE), $g['id']]);
+        $text = ($again ? "(Corrected)\n" : '') . chat_mom_text($g, $mom, $names);
+        $put = $db->prepare('INSERT INTO chat_messages (room_id, user_id, body, created_at) VALUES (?, ?, ?, ?)');
+        $put->execute([$room, $uid, $text, erp_now()]);
+        $sent = [];
+        foreach (chat_mom_readers() as $gm) {
+            if ($gm === $uid) {
+                continue;
+            }
+            // their one-to-one chat with the writer (created if needed), in HSEC
+            $pair = min($uid, $gm) . '-' . max($uid, $gm);
+            $st = $db->prepare('SELECT id FROM chat_rooms WHERE dm_key IN (?, ?) ORDER BY dm_key = ? DESC LIMIT 1');
+            $st->execute(['hsec:' . $pair, $pair, 'hsec:' . $pair]);
+            $dm = (int) $st->fetchColumn();
+            if (!$dm) {
+                $db->prepare("INSERT INTO chat_rooms (kind, dm_key, sys, created_by, created_at) VALUES ('dm', ?, 'hsec', ?, ?)")->execute(['hsec:' . $pair, $uid, erp_now()]);
+                $dm = (int) $db->lastInsertId();
+                $add = $db->prepare('INSERT INTO chat_members (room_id, user_id) VALUES (?, ?)');
+                $add->execute([$dm, $uid]);
+                $add->execute([$dm, $gm]);
+            }
+            $put->execute([$dm, $uid, $text, erp_now()]);
+            $sent[] = $names[$gm] ?? '';
+        }
+        $db->commit();
+        chat_json(['ok' => true, 'sentTo' => $sent]);
     }
 
     if ($sub === '/meetcancel') {
