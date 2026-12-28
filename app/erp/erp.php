@@ -19,6 +19,7 @@ require_once __DIR__ . '/modusers.php';
 require_once __DIR__ . '/backup.php';
 require_once __DIR__ . '/auth.php';
 require_once __DIR__ . '/chat.php';
+require_once __DIR__ . '/zoom.php';
 require_once __DIR__ . '/attendance.php';
 require_once __DIR__ . '/help.php';
 require_once __DIR__ . '/testenv.php';
@@ -801,6 +802,8 @@ function erp_handle(string $path): void
         chat_api(substr($sub, strlen('/chat/api')));
     } elseif ($sub === '/chat-log') {
         chat_log_page();
+    } elseif ($sub === '/zoom') {
+        zoom_page($post);
     } elseif (str_starts_with($sub, '/m/receivables/api/')) {
         taj_api(substr($sub, strlen('/m/receivables/api')));
     } elseif (str_starts_with($sub, '/m/hsec/api/')) {
