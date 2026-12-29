@@ -411,6 +411,7 @@ function taj_bankday_hooks(string $html): string
     return $html;
 }
 
+// PDF export has no charts on this page (hassan, 2026-12-29: "remove this in category wise report on export").
 // Category-wise Breakdown after Sector-wise Breakdown (taj-category.js; hassan, 2026-12-20): Residential, Commercial and
 // File with sale, invoiced, received, balance, and monthly cash collection for the picked period. Runs after
 // taj_bankday_hooks (its anchors include "bankday"); nothing changes unless every anchor is found once.
@@ -423,7 +424,7 @@ function taj_category_hooks(string $html): string
             => "    [\"catwise\", \"Category-wise Breakdown\", \"Overview\", \"Category-wise breakdown\", \"Residential, commercial and files: orders, sale, received, balance, and monthly cash collection for the picked months.\", \"TAJ Residencia - Category-wise breakdown as at\"],\n$0",
         '"Overview", ["summary", "secwise", "bankday", "till",' => '"Overview", ["summary", "secwise", "catwise", "bankday", "till",',
         'var PDF_ORDER = FS_KEEP(["summary", "secwise", "bankday", ' => 'var PDF_ORDER = FS_KEEP(["summary", "secwise", "catwise", "bankday", ',
-        '    secwise: { charts: {}, tables: [[0, 0, 1, 1]] },' => "$0\n    catwise: { charts: { \"c-catb\": [0, 0, .42, .32], \"c-cats\": [.44, 0, .56, .32] }, tables: [[0, .35, 1, .22], [0, .6, 1, .4]] },",
+        '    secwise: { charts: {}, tables: [[0, 0, 1, 1]] },' => "$0\n    catwise: { charts: {}, tables: [[0, 0, 1, .36], [0, .4, 1, .6]] },",
         '      case "secwise": return ' => "      case \"catwise\": return $c ? FS_CAT.kpis(r.fscat, { money: money, nf: nf0 }) : [];\n$0",
         '      case "secwise": html = ' => "      case \"catwise\": html = $c ? FS_CAT.html(r.fscat, { kp: kp, card: card, table: table, nf: nf0, row: row, canvas: canvas }) : '<p class=\"callout\">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>'; break;\n$0",
         '    if (tab === "secwise" && window.FS_SEC) ' => "    if (tab === \"catwise\" && $c) FS_CAT.chart(r.fscat, { bars: bars, donut: donut, palette: palette, css: css, money: money });\n$0",
