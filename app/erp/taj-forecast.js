@@ -28,12 +28,18 @@ window.FS_FC = (function () {
         var y = Math.floor(k / 12); x.y[y] = (x.y[y] || 0) + part; years[y] = 1;
       }
     });
-    // sectors with nothing left to bill go into one "overdue only" row, so the tables stay short enough to print large
-    // (hassan, 2026-12-29: "values are so small, adjust the page")
-    var OTH = "Other sectors (overdue only)", oth = { od: 0, m: {}, y: {}, fut: 0, n: 0, end: 0 };
-    Object.keys(sec).forEach(function (s) { if (sec[s].fut < 1) { oth.od += sec[s].od; delete sec[s]; } });
-    var names = Object.keys(sec).sort();
-    if (oth.od >= 1) { sec[OTH] = oth; names.push(OTH); }
+    // Plots first, then Files, each with its own total (hassan, 2026-12-29: "segregate it as files and plot"); file
+    // sectors are the list of Sector-wise Breakdown. Within each, sectors with nothing left to bill go into one
+    // "overdue only" row, so the tables stay short enough to print large (hassan, same day: "values are so small").
+    var key = function (t) { return String(t || "").toLowerCase().replace(/[\s().-]+/g, ""); }, FK = {};
+    ["Phase -1", "Phase -2", "Cosmos", "Cosmos-II", "Commercial Hub", "Blue Bell", "Lotus", "Lotus (Executive)", "Lavender", "Sun Flower"].forEach(function (t) { FK[key(t)] = 1; });
+    var GR = [["Plot", []], ["File", []]];
+    Object.keys(sec).sort().forEach(function (s) { GR[FK[key(s)] ? 1 : 0][1].push(s); });
+    GR.forEach(function (g) {
+      var o = { od: 0, m: {}, y: {}, fut: 0, n: 0, end: 0, other: 1 }, nm = "Other " + g[0].toLowerCase() + " sectors (overdue only)";
+      g[1] = g[1].filter(function (s) { if (sec[s].fut >= 1) return true; o.od += sec[s].od; return false; });
+      if (o.od >= 1) { sec[nm] = o; g[1].push(nm); }
+    });
     var YS = Object.keys(years).map(Number).sort(function (a, b) { return a - b; });
     var months = []; for (var k = k0; k <= k12; k++) months.push(k);
     var R = Math.round, add = function (a, b) { return a.map(function (v, i) { return (typeof v === "number" ? v : 0) + (typeof b[i] === "number" ? b[i] : 0); }); };
@@ -42,23 +48,32 @@ window.FS_FC = (function () {
     // next 12 months: sectors down, months across
     var mCols = [{ label: "Sector", type: "text" }, { label: "Overdue now", type: "money" }].concat(months.map(function (k) { return { label: lab(k), type: "money" }; }))
       .concat([{ label: "Next 12 months", type: "money" }, { label: "Total incl. overdue", type: "money" }]);
-    var mT = null, mRows = names.map(function (s) {
-      var x = sec[s], c = months.map(function (k) { return R(x.m[k] || 0); }), t = c.reduce(function (a, v) { return a + v; }, 0);
-      var cells = [R(x.od)].concat(c, [t, R(x.od) + t]); mT = mT ? add(mT, cells) : cells;
-      return s === OTH ? { cells: [s].concat(cells), kind: "row" } : { cells: [s].concat(cells), kind: "row", f: { sector: s } };
-    });
-    mRows.push({ cells: ["Total"].concat(mT || mCols.slice(1).map(function () { return 0; })), kind: "total" });
+    // rows of one table: each group's sectors, its total, then the grand total
+    var grouped = function (cells, tail) {
+      var rows = [], G = null, zero = null;
+      GR.forEach(function (g) {
+        if (!g[1].length) return;
+        var T = null, end = 0;
+        g[1].forEach(function (s) {
+          var x = sec[s], c = cells(x); T = T ? add(T, c) : c; if (x.end > end) end = x.end;
+          var row = { cells: [s].concat(c, tail ? [x.end ? lab(x.end) : ""] : []), kind: "row" }; if (!x.other) row.f = { sector: s }; rows.push(row);
+        });
+        rows.push({ cells: ["Total " + g[0].toLowerCase()].concat(T, tail ? [end ? lab(end) : ""] : []), kind: "sub" });
+        G = G ? add(G, T) : T;
+      });
+      return { rows: rows, total: G };
+    };
+    var mc = function (x) { var c = months.map(function (k) { return R(x.m[k] || 0); }), t = c.reduce(function (a, v) { return a + v; }, 0); return [R(x.od)].concat(c, [t, R(x.od) + t]); };
+    var M1 = grouped(mc, false), mT = M1.total, mRows = M1.rows;
+    mRows.push({ cells: ["Grand total"].concat(mT || mCols.slice(1).map(function () { return 0; })), kind: "total" });
 
     // whole plan: sectors down, years across
     var yCols = [{ label: "Sector", type: "text" }, { label: "Orders still on plan", type: "count" }, { label: "Overdue now", type: "money" }]
       .concat(YS.map(function (y) { return { label: yLab(y), type: "money" }; }))
       .concat([{ label: "Still to bill", type: "money" }, { label: "Total to collect", type: "money" }, { label: "Last plan ends", type: "text" }]);
-    var yT = null, yRows = names.map(function (s) {
-      var x = sec[s], c = YS.map(function (y) { return R(x.y[y] || 0); });
-      var cells = [x.n, R(x.od)].concat(c, [R(x.fut), R(x.od + x.fut)]); yT = yT ? add(yT, cells) : cells;
-      var row = { cells: [s].concat(cells, [x.end ? lab(x.end) : ""]), kind: "row" }; if (s !== OTH) row.f = { sector: s }; return row;
-    });
-    yRows.push({ cells: ["Total"].concat(yT || yCols.slice(1, -1).map(function () { return 0; }), [last ? lab(last) : ""]), kind: "total" });
+    var yc = function (x) { return [x.n, R(x.od)].concat(YS.map(function (y) { return R(x.y[y] || 0); }), [R(x.fut), R(x.od + x.fut)]); };
+    var Y1 = grouped(yc, true), yT = Y1.total, yRows = Y1.rows;
+    yRows.push({ cells: ["Grand total"].concat(yT || yCols.slice(1, -1).map(function () { return 0; }), [last ? lab(last) : ""]), kind: "total" });
 
     var mt = mT || [], yt = yT || [];
     return { from: lab(k0), to: lab(k12), months: months.map(lab), monthTot: mt.slice(1, 13), overdue: mt[0] || 0, next12: mt[13] || 0,
