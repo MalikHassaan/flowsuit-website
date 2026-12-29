@@ -498,15 +498,16 @@ function taj_forecast_hooks(string $html): string
     return $html;
 }
 
-// One table font size on every PDF page (hassan, 2026-12-29: "on export all files should have same font size and
-// template"). The app shrank each table to fit its box, so long tables printed tiny. Now every table is 9 pt (smaller
-// only when it is too wide for its box); a table that does not fit runs on to the next page with its heading repeated
-// and the page background, and a table below it starts after it. Unchanged unless every anchor is found once.
+// PDF table font (hassan, 2026-12-29: "on export all files should have same font size and template", then the same day:
+// "data is in page breaks, make it on one page"). Every table is 9 pt, smaller only when it is too wide or would not fit
+// on its report's page: the last table in a column may use the page down to the footer. Each report stays on one page;
+// should a table still run over, it continues on the next page with its heading and the page background. Unchanged unless every anchor is found once.
 function taj_pdffont_hooks(string $html): string
 {
     $pairs = [
         '        var fs = Math.max(4, Math.min(11, (g.h - (ty - g.y)) / nrows / 1.68, g.w / need));'
-            => '        var fs = Math.max(4, Math.min(9, g.w / need)); // same size on every page',
+            => '        var fsH = lay.tables.slice(ti + 1).some(function (b) { var q = R(b); return q.x < g.x + g.w - 1 && q.x + q.w > g.x + 1; }) ? g.h : H - 40 - (p.note ? 14 : 0) - g.y;' . "\n"
+             . '        var fs = Math.max(4, Math.min(9, g.w / need, (fsH - (ty - g.y)) / nrows / 1.68)); // 9 pt, smaller only to keep the report on one page',
         '      p.tables.forEach(function (tt, ti) {' => "      var FSP = [], FSP0 = 0;\n$0",
         '        var g = R(f), ty = g.y, matrix = t.cols.some(function (c) { return c.group; });'
             => "$0\n        (function () { var pg = FSP0 || (FSP0 = doc.getNumberOfPages()), sy = g.y;\n"
