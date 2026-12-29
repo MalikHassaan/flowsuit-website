@@ -498,6 +498,37 @@ function taj_forecast_hooks(string $html): string
     return $html;
 }
 
+// One table font size on every PDF page (hassan, 2026-12-29: "on export all files should have same font size and
+// template"). The app shrank each table to fit its box, so long tables printed tiny. Now every table is 9 pt (smaller
+// only when it is too wide for its box); a table that does not fit runs on to the next page with its heading repeated
+// and the page background, and a table below it starts after it. Unchanged unless every anchor is found once.
+function taj_pdffont_hooks(string $html): string
+{
+    $pairs = [
+        '        var fs = Math.max(4, Math.min(11, (g.h - (ty - g.y)) / nrows / 1.68, g.w / need));'
+            => '        var fs = Math.max(4, Math.min(9, g.w / need)); // same size on every page',
+        '      p.tables.forEach(function (tt, ti) {' => "      var FSP = [], FSP0 = 0;\n$0",
+        '        var g = R(f), ty = g.y, matrix = t.cols.some(function (c) { return c.group; });'
+            => "$0\n        (function () { var pg = FSP0 || (FSP0 = doc.getNumberOfPages()), sy = g.y;\n"
+             . "          FSP.forEach(function (q) { if (q.x1 < g.x + g.w - 1 && q.x2 > g.x + 1 && (q.page > pg || (q.page === pg && q.y + 14 > sy))) { pg = q.page; sy = q.y + 14; } });\n"
+             . "          if (sy > H - 90) { doc.setPage(doc.getNumberOfPages()); doc.addPage(); paint(); pg = doc.getNumberOfPages(); sy = 40; }\n"
+             . "          doc.setPage(pg); g = { x: g.x, y: sy, w: g.w, h: g.h }; ty = sy; })();",
+        '          startY: ty, margin: { left: g.x, right: W - g.x - g.w, top: 34, bottom: 8 }, theme: "plain", tableWidth: g.w,'
+            => '          startY: ty, margin: { left: g.x, right: W - g.x - g.w, top: 40, bottom: 40 }, theme: "plain", tableWidth: g.w, willDrawPage: function (d) { if (d.pageNumber > 1) paint(); },',
+        "        });\n      });\n      if (p.note) {"
+            => "        });\n        FSP.push({ page: doc.internal.getCurrentPageInfo().pageNumber, y: doc.lastAutoTable.finalY, x1: g.x, x2: g.x + g.w });\n      });\n      if (p.note) {",
+    ];
+    foreach ($pairs as $find => $with) {
+        if (substr_count($html, $find) !== 1) {
+            return $html;
+        }
+    }
+    foreach ($pairs as $find => $with) {
+        $html = str_replace($find, str_replace('$0', $find, $with), $html);
+    }
+    return $html;
+}
+
 // "Suspense" sector shown as "Un-applied Receipts" everywhere in TAJ (hassan, 2026-12-16): renamed as orders and
 // receipt heads are prepared, so pages, filters and exports all use the new name.
 function taj_unapplied_hooks(string $html): string
@@ -540,7 +571,7 @@ function taj_exorder_hooks(string $html): string
 function taj_wording(string $html): string
 {
     $html = taj_exorder_hooks($html);
-    $html = taj_forecast_hooks(taj_salesmon_hooks(taj_scope_hooks(taj_cash_hooks(taj_unapplied_hooks(taj_category_hooks(taj_bankday_hooks(taj_sector_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html)))))))))));
+    $html = taj_pdffont_hooks(taj_forecast_hooks(taj_salesmon_hooks(taj_scope_hooks(taj_cash_hooks(taj_unapplied_hooks(taj_category_hooks(taj_bankday_hooks(taj_sector_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html))))))))))));
     return strtr($html, [
         'ask the report owner to raise your access in the Share menu.' => 'ask an ERP admin for View and upload access.',
         '>claude.ai account</th>' => '>ERP account</th>',
