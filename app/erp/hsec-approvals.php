@@ -542,6 +542,7 @@ const HSEC_ADDONS = [
     'hsec-gantt.js',
     'hsec-homecp.js',
     'hsec-look.js',
+    'hsec-hover.js',
 ];
 
 function hsec_addons_ver(): string
