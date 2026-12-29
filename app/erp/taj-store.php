@@ -481,11 +481,10 @@ function taj_forecast_hooks(string $html): string
             => "    [\"forecast\", \"Collection Forecast\", \"Customers\", \"Collection forecast\", \"What is still to come in, month by month and sector by sector, up to each order's plan completion date.\", \"TAJ Residencia - Collection forecast from\"],\n$0",
         '"overdue", "plan", "status"' => '"overdue", "plan", "forecast", "status"',
         '"heads", "plan", "overdue",' => '"heads", "plan", "forecast", "overdue",',
-        '    plan: { charts: { "c-plan": [0, 0, 1, .24] }, ' => "    forecast: { charts: { \"c-fc\": [0, 0, 1, .22] }, tables: [[0, .25, 1, .4], [0, .68, 1, .32]] },\n$0",
+        '    plan: { charts: { "c-plan": [0, 0, 1, .24] }, ' => "    forecast: { charts: {}, tables: [[0, 0, 1, .5], [0, .53, 1, .47]] },\n$0",
         '      case "plan": {' => "      case \"forecast\": return $f ? FS_FC.kpis(r.fsfc, { money: money, nf: nf0 }) : [];\n$0",
         "      case \"plan\":\n        html = kp + " => "      case \"forecast\": html = $f ? FS_FC.html(r.fsfc, { kp: kp, card: card, table: table, canvas: canvas }) : '<p class=\"callout\">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>'; break;\n$0",
-        "    if (tab === \"plan\") {\n" => "    if (tab === \"forecast\" && $f) FS_FC.chart(r.fsfc, { bars: bars, pal: pal, money: money });\n$0",
-        "      case \"plan\":\n        T(\"Number of orders" => "      case \"forecast\": if (r.fsfc) { T(\"Month-wise forecast by sector, next 12 months\", r.fsfc.month); T(\"Year-wise forecast by sector\", r.fsfc.year); p.note = FS_FC.note; } break;\n$0",
+        "      case \"plan\":\n        T(\"Number of orders" => "      case \"forecast\": if (r.fsfc) { T(\"Month-wise forecast by sector, next 12 months\", r.fsfc.month); T(\"Year-wise forecast by sector\", r.fsfc.year); } break;\n$0",
     ];
     foreach ($pairs as $find => $with) {
         if (substr_count($html, $find) !== 1) {

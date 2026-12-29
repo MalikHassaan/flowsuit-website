@@ -13,7 +13,7 @@ window.FS_FC = (function () {
 
   function build(list, cut) {
     if (!cut || !list) return null;
-    var k0 = mk(cut) + 1, k12 = k0 + 11, sec = {}, years = {}, last = k12, onPlan = 0;
+    var k0 = mk(cut) + 1, k12 = k0 + 11, sec = {}, years = {}, last = 0, onPlan = 0;
     var S = function (s) { return sec[s] || (sec[s] = { od: 0, m: {}, y: {}, fut: 0, n: 0, end: 0 }); };
     list.forEach(function (o) {
       if (!o.inP) return; // no Paid Percentage row: invoiced and received unknown
@@ -28,7 +28,12 @@ window.FS_FC = (function () {
         var y = Math.floor(k / 12); x.y[y] = (x.y[y] || 0) + part; years[y] = 1;
       }
     });
-    var names = Object.keys(sec).filter(function (s) { return sec[s].od >= 1 || sec[s].fut >= 1; }).sort();
+    // sectors with nothing left to bill go into one "overdue only" row, so the tables stay short enough to print large
+    // (hassan, 2026-12-29: "values are so small, adjust the page")
+    var OTH = "Other sectors (overdue only)", oth = { od: 0, m: {}, y: {}, fut: 0, n: 0, end: 0 };
+    Object.keys(sec).forEach(function (s) { if (sec[s].fut < 1) { oth.od += sec[s].od; delete sec[s]; } });
+    var names = Object.keys(sec).sort();
+    if (oth.od >= 1) { sec[OTH] = oth; names.push(OTH); }
     var YS = Object.keys(years).map(Number).sort(function (a, b) { return a - b; });
     var months = []; for (var k = k0; k <= k12; k++) months.push(k);
     var R = Math.round, add = function (a, b) { return a.map(function (v, i) { return (typeof v === "number" ? v : 0) + (typeof b[i] === "number" ? b[i] : 0); }); };
@@ -40,7 +45,7 @@ window.FS_FC = (function () {
     var mT = null, mRows = names.map(function (s) {
       var x = sec[s], c = months.map(function (k) { return R(x.m[k] || 0); }), t = c.reduce(function (a, v) { return a + v; }, 0);
       var cells = [R(x.od)].concat(c, [t, R(x.od) + t]); mT = mT ? add(mT, cells) : cells;
-      return { cells: [s].concat(cells), kind: "row", f: { sector: s } };
+      return s === OTH ? { cells: [s].concat(cells), kind: "row" } : { cells: [s].concat(cells), kind: "row", f: { sector: s } };
     });
     mRows.push({ cells: ["Total"].concat(mT || mCols.slice(1).map(function () { return 0; })), kind: "total" });
 
@@ -51,13 +56,13 @@ window.FS_FC = (function () {
     var yT = null, yRows = names.map(function (s) {
       var x = sec[s], c = YS.map(function (y) { return R(x.y[y] || 0); });
       var cells = [x.n, R(x.od)].concat(c, [R(x.fut), R(x.od + x.fut)]); yT = yT ? add(yT, cells) : cells;
-      return { cells: [s].concat(cells, [x.end ? lab(x.end) : ""]), kind: "row", f: { sector: s } };
+      var row = { cells: [s].concat(cells, [x.end ? lab(x.end) : ""]), kind: "row" }; if (s !== OTH) row.f = { sector: s }; return row;
     });
-    yRows.push({ cells: ["Total"].concat(yT || yCols.slice(1, -1).map(function () { return 0; }), [lab(last)]), kind: "total" });
+    yRows.push({ cells: ["Total"].concat(yT || yCols.slice(1, -1).map(function () { return 0; }), [last ? lab(last) : ""]), kind: "total" });
 
     var mt = mT || [], yt = yT || [];
     return { from: lab(k0), to: lab(k12), months: months.map(lab), monthTot: mt.slice(1, 13), overdue: mt[0] || 0, next12: mt[13] || 0,
-      fut: yt[YS.length + 2] || 0, all: yt[YS.length + 3] || 0, onPlan: onPlan, last: lab(last),
+      fut: yt[YS.length + 2] || 0, all: yt[YS.length + 3] || 0, onPlan: onPlan, last: last ? lab(last) : "-",
       month: { cols: mCols, rows: mRows }, year: { cols: yCols, rows: yRows } };
   }
 
@@ -70,17 +75,12 @@ window.FS_FC = (function () {
       { l: "Orders still on plan", v: h.nf.format(X.onPlan), s: "last plan ends " + X.last }];
   }
 
-  function chart(X, h) {
-    if (!X) return;
-    h.bars("c-fc", { labels: X.months, keys: [], legend: false, sets: [{ label: "Scheduled", data: X.monthTot, color: h.pal[1] }], fmt: function (v) { return h.money(v); } });
-  }
-
   var NOTE = "Scheduled = sale value not yet billed, spread in equal monthly parts up to each order's plan completion date. Overdue now = billed but not received; when it will be paid cannot be forecast from the exports. Surcharges not included.";
 
   function html(X, h) {
     if (!X) return '<p class="callout">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>';
-    return h.kp + h.card("Scheduled collection by month, " + X.from + " to " + X.to, h.canvas("c-fc"), "Not including overdue") +
-      h.card("Month-wise forecast by sector, next 12 months", h.table(X.month), "Click a sector to filter") +
+    // no chart (hassan, 2026-12-29: "remove the graphs")
+    return h.kp + h.card("Month-wise forecast by sector, next 12 months", h.table(X.month), "Click a sector to filter") +
       h.card("Year-wise forecast by sector, to the end of every plan", h.table(X.year), "Click a sector to filter") +
       '<p class="note">' + NOTE + "</p>";
   }
@@ -92,5 +92,5 @@ window.FS_FC = (function () {
     localStorage.setItem("taj-fc-ticked", "1");
   } catch (e) { /* storage blocked */ }
 
-  return { build: build, kpis: kpis, chart: chart, html: html, note: NOTE };
+  return { build: build, kpis: kpis, html: html, note: NOTE };
 })();
