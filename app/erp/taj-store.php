@@ -11,7 +11,7 @@ const TAJ_MAX_JSON = 80 * 1024 * 1024;   // bytes per export once unzipped
 // Reports an admin can take out of the dashboard menu. Hidden for everyone; no data is deleted.
 const TAJ_REPORTS = [
     'Receivables' => ['summary' => 'Summary', 'secwise' => 'Sector-wise Breakdown', 'catwise' => 'Category-wise Breakdown', 'bankday' => 'Bank-wise Daily Collection', 'till' => 'Receivables Till', 'history' => 'Balance History', 'dormant' => 'Dormant / Active',
-        'overdue' => 'Overdue Instalments', 'plan' => 'Plan Completion', 'status' => 'By Sector Status', 'property' => 'By Property', 'file' => 'File Status'],
+        'overdue' => 'Overdue Instalments', 'plan' => 'Plan Completion', 'forecast' => 'Collection Forecast', 'status' => 'By Sector Status', 'property' => 'By Property', 'file' => 'File Status'],
     'Collections' => ['collection' => 'Collections', 'trend' => 'Year Trend', 'heads' => 'Account Heads', 'pace' => 'Collection Pace', 'targets' => 'Collection Targets', 'exceptions' => 'Exceptions'],
     'Recovery' => ['desk' => 'Recovery Desk', 'lookup' => 'Customer Statement'],
     'Sales' => ['sales' => 'Sales Trend'],
@@ -157,6 +157,7 @@ function taj_inject(array $me): string
         . '<script>' . file_get_contents(__DIR__ . '/taj-sector.js') . '</script>'
         . '<script>' . file_get_contents(__DIR__ . '/taj-category.js') . '</script>'
         . '<script>' . file_get_contents(__DIR__ . '/taj-salesmon.js') . '</script>'
+        . '<script>' . file_get_contents(__DIR__ . '/taj-forecast.js') . '</script>'
         . chat_inject($me, 'taj')
         // Sign-out and user management happen in the ERP itself.
         . '<style>#lock,[data-tab="users"],.mod:has([data-mod="admin"]){display:none!important}'
@@ -468,6 +469,35 @@ function taj_salesmon_hooks(string $html): string
     return $html;
 }
 
+// Collection Forecast after Plan Completion (taj-forecast.js; hassan, 2026-12-29): what is still to come in, month
+// wise and sector wise, from each order's plan completion date. Unchanged unless every anchor is found once.
+function taj_forecast_hooks(string $html): string
+{
+    $f = 'window.FS_FC';
+    $pairs = [
+        '      plan: planCompleted(filt(planAll, F, ["sector", "bucket"]), cut), '
+            => "      fsfc: $f ? FS_FC.build(filt(model.orders, F, []), cut) : null,\n$0",
+        '    ["plan", "Plan Completion", "Customers",'
+            => "    [\"forecast\", \"Collection Forecast\", \"Customers\", \"Collection forecast\", \"What is still to come in, month by month and sector by sector, up to each order's plan completion date.\", \"TAJ Residencia - Collection forecast from\"],\n$0",
+        '"overdue", "plan", "status"' => '"overdue", "plan", "forecast", "status"',
+        '"heads", "plan", "overdue",' => '"heads", "plan", "forecast", "overdue",',
+        '    plan: { charts: { "c-plan": [0, 0, 1, .24] }, ' => "    forecast: { charts: { \"c-fc\": [0, 0, 1, .22] }, tables: [[0, .25, 1, .4], [0, .68, 1, .32]] },\n$0",
+        '      case "plan": {' => "      case \"forecast\": return $f ? FS_FC.kpis(r.fsfc, { money: money, nf: nf0 }) : [];\n$0",
+        "      case \"plan\":\n        html = kp + " => "      case \"forecast\": html = $f ? FS_FC.html(r.fsfc, { kp: kp, card: card, table: table, canvas: canvas }) : '<p class=\"callout\">This report did not load. Close the tab, open TAJ again and press Ctrl + F5.</p>'; break;\n$0",
+        "    if (tab === \"plan\") {\n" => "    if (tab === \"forecast\" && $f) FS_FC.chart(r.fsfc, { bars: bars, pal: pal, money: money });\n$0",
+        "      case \"plan\":\n        T(\"Number of orders" => "      case \"forecast\": if (r.fsfc) { T(\"Month-wise forecast by sector, next 12 months\", r.fsfc.month); T(\"Year-wise forecast by sector\", r.fsfc.year); p.note = FS_FC.note; } break;\n$0",
+    ];
+    foreach ($pairs as $find => $with) {
+        if (substr_count($html, $find) !== 1) {
+            return $html;
+        }
+    }
+    foreach ($pairs as $find => $with) {
+        $html = str_replace($find, str_replace('$0', $find, $with), $html);
+    }
+    return $html;
+}
+
 // "Suspense" sector shown as "Un-applied Receipts" everywhere in TAJ (hassan, 2026-12-16): renamed as orders and
 // receipt heads are prepared, so pages, filters and exports all use the new name.
 function taj_unapplied_hooks(string $html): string
@@ -510,7 +540,7 @@ function taj_exorder_hooks(string $html): string
 function taj_wording(string $html): string
 {
     $html = taj_exorder_hooks($html);
-    $html = taj_salesmon_hooks(taj_scope_hooks(taj_cash_hooks(taj_unapplied_hooks(taj_category_hooks(taj_bankday_hooks(taj_sector_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html))))))))));
+    $html = taj_forecast_hooks(taj_salesmon_hooks(taj_scope_hooks(taj_cash_hooks(taj_unapplied_hooks(taj_category_hooks(taj_bankday_hooks(taj_sector_hooks(taj_year_hooks(taj_applied_hooks(taj_hide_hooks($html)))))))))));
     return strtr($html, [
         'ask the report owner to raise your access in the Share menu.' => 'ask an ERP admin for View and upload access.',
         '>claude.ai account</th>' => '>ERP account</th>',
